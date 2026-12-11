@@ -54,6 +54,32 @@ describe("stockCurrency", () => {
   })
 })
 
+describe("commodity list", () => {
+  test("starts with gold, silver, Brent oil and natural gas", () => {
+    assert.deepEqual(
+      MarketData.sanitizeWatchlist(undefined, "commodity").map(MarketData.stockLabel),
+      ["Gold", "Silver", "Brent oil", "Natural gas"]
+    )
+  })
+
+  test("keeps only commodities", () => {
+    assert.deepEqual(MarketData.sanitizeWatchlist(["SPY", "GC=F"], "commodity"), ["GC=F"])
+  })
+
+  test("is kept out of the market list", () => {
+    assert.deepEqual(MarketData.sanitizeWatchlist(["SPY", "GC=F"]), ["SPY"])
+  })
+
+  test("stars a commodity", () => {
+    assert.deepEqual(MarketData.toggleWatched(["GC=F"], "KC=F", "commodity"), ["GC=F", "KC=F"])
+  })
+
+  test("is priced in dollars or US cents", () => {
+    assert.equal(MarketData.stockCurrency("GC=F"), "USD")
+    assert.equal(MarketData.stockCurrency("KC=F"), "US¢")
+  })
+})
+
 describe("toggleWatched", () => {
   test("stars a new symbol", () => {
     assert.deepEqual(MarketData.toggleWatched(["SPY"], "GLD"), ["SPY", "GLD"])

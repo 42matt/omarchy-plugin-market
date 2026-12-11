@@ -132,6 +132,7 @@ describe("parseYahooResponse", () => {
     const quote = MarketData.parseYahooResponse(yahooResponse(bars, [90, 100, 105, 110]), "WIG20.WA")
 
     assert.deepEqual(quote.history, [100, 110])
+    assert.deepEqual(quote.historyDates, [PREVIOUS_DATE, LATEST_DATE])
   })
 
   test("rejects prices that are not numbers", () => {

@@ -16,7 +16,7 @@ BarWidget {
   property int selectedTab: 0
   property var currencyQuotes: []
   property var stockQuotes: []
-  // Graph data: currency history by code, and latest-day prices by ETF symbol or currency code.
+  // Graph data: currency history by code, and the latest day's series by symbol or currency code.
   property var currencyHistory: ({})
   property var intradaySeries: ({})
   // The symbols being fetched; fixed for one refresh even if the user edits the list.
@@ -39,13 +39,16 @@ BarWidget {
 
   // Saved in this widget's entry in shell.json.
   readonly property var watchlist: MarketData.sanitizeWatchlist(setting("watchlist", null))
+  readonly property var commodityList: MarketData.sanitizeWatchlist(setting("commodities", null), "commodity")
+  // Everything that needs a price, from both tabs.
+  readonly property var allSymbols: watchlist.concat(commodityList)
   readonly property bool intraday: setting("intraday", false) === true
   readonly property var currencyOrder: MarketData.sanitizeCurrencyOrder(setting("currencyOrder", null))
   readonly property var orderedCurrencyQuotes: currencyOrder
     .map(function (code) { return currencyQuotes.find(function (quote) { return quote.code === code }) })
     .filter(function (quote) { return !!quote })
   // Sorted, so that reordering the list does not download everything again.
-  readonly property string watchlistKey: watchlist.slice().sort().join(",")
+  readonly property string watchlistKey: allSymbols.slice().sort().join(",")
 
   onWatchlistKeyChanged: {
     if (!popupOpen) return
@@ -76,12 +79,22 @@ BarWidget {
       root.bar.shell.updateEntryInline(root.moduleName, entry)
   }
 
-  function toggleWatched(symbol) {
-    saveSetting("watchlist", MarketData.toggleWatched(watchlist, symbol))
+  // `group` is "market" or "commodity"; each has its own saved list.
+  function listFor(group) {
+    return group === "commodity" ? commodityList : watchlist
   }
 
-  function moveStock(from, to) {
-    saveSetting("watchlist", MarketData.moveItem(watchlist, from, to))
+  function saveList(group, list) {
+    saveSetting(group === "commodity" ? "commodities" : "watchlist", list)
+  }
+
+  function toggleWatched(symbol) {
+    var group = MarketData.symbolGroup(symbol)
+    saveList(group, MarketData.toggleWatched(listFor(group), symbol, group))
+  }
+
+  function moveSymbol(group, from, to) {
+    saveList(group, MarketData.moveItem(listFor(group), from, to))
   }
 
   function moveCurrency(from, to) {
@@ -93,13 +106,13 @@ BarWidget {
     fetchGraphs()
   }
 
-  // ETF history arrives with the ETF quotes, so only the rest is fetched here.
+  // Price history arrives with the prices, so only the rest is fetched here.
   function fetchGraphs() {
     if (!intraday) {
       fetcher.request("history", MarketData.currencyHistoryUrl())
       return
     }
-    var ids = watchlist.concat(MarketData.CURRENCIES.map(function (currency) { return currency.code }))
+    var ids = allSymbols.concat(MarketData.CURRENCIES.map(function (currency) { return currency.code }))
     for (var i = 0; i < ids.length; i++)
       fetcher.request("day:" + ids[i], MarketData.intradayUrl(ids[i]))
   }
@@ -112,10 +125,10 @@ BarWidget {
       return
     }
     var id = key.slice("day:".length)
-    var points = MarketData.parseIntradayResponse(raw, id)
-    if (!points) return
+    var series = MarketData.parseIntradayResponse(raw, id)
+    if (!series) return
     var next = Object.assign({}, intradaySeries)
-    next[id] = points
+    next[id] = series
     intradaySeries = next
   }
 
@@ -180,7 +193,7 @@ BarWidget {
       stockRefreshPending = true
       return
     }
-    fetchSymbols = watchlist.slice()
+    fetchSymbols = allSymbols.slice()
     pendingStockQuotes = []
     failedStockProviders = []
     stockError = ""

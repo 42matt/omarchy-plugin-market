@@ -2,7 +2,7 @@
   "panel.title": "Market overview",
   "panel.refresh": "Refresh",
   "panel.updating": "Updating…",
-  "tabs.currencies": "PLN / currencies",
+  "tabs.currencies": "Currencies",
   "data.dateUnavailable": "Date unavailable",
   "data.asOf": "%1 · %2",
   "data.today": "Today",
@@ -24,10 +24,13 @@
   "picker.count": "%1 of %2 starred",
   "picker.full": "%1 of %2 starred · unstar one to add another",
   "picker.empty": "Nothing starred yet.",
-  "tabs.stocks": "Stocks",
+  "tabs.stocks": "Market",
   "errors.noStockData": "No provider returned valid data for %1",
-  "picker.indexes": "Indexes",
-  "picker.etfs": "ETFs",
   "graph.changeMonth": "%1 · 1M",
-  "graph.changeDay": "%1 · 1D"
+  "graph.changeDay": "%1 · 1D",
+  "tabs.commodities": "Commodities",
+  "picker.index": "Indexes",
+  "picker.etf": "ETFs",
+  "picker.commodity": "Commodities",
+  "graph.previousClose": "Previous close"
 }

@@ -14,10 +14,23 @@ Column {
   readonly property color foreground: market.contentForeground
   readonly property color muted: Qt.darker(foreground, 1.35)
   property bool editingList: false
+  // Tabs: 0 Market, 1 Currencies, 2 Commodities. Market and Commodities share one view.
+  readonly property bool showsCurrencies: market.selectedTab === 1
+  readonly property string group: market.selectedTab === 2 ? "commodity" : "market"
+  readonly property var symbols: market.listFor(group)
   // Space available on screen; the list scrolls when it does not fit.
   property real maxHeight: 0
 
   // "+1.25% 1M": the change across the graph shown, so the two always agree.
+  // What the hover box calls each point of a latest-day graph, in local time.
+  function timeLabels(times) {
+    var locale = Qt.locale(Commons.I18n.formatLocale)
+    return (times || []).map(function (time) {
+      return time === null ? strings.t("graph.previousClose")
+        : new Date(time * 1000).toLocaleString(locale, "d MMM HH:mm")
+    })
+  }
+
   function changeLabel(points) {
     var change = MarketData.percentChange(points)
     if (change === null) return ""
@@ -39,7 +52,8 @@ Column {
       spacing: Style.space(14)
 
       Repeater {
-        model: [panel.strings.t("tabs.stocks"), panel.strings.t("tabs.currencies")]
+        model: [panel.strings.t("tabs.stocks"), panel.strings.t("tabs.currencies"),
+                panel.strings.t("tabs.commodities")]
         delegate: Label {
           required property int index
           required property string modelData
@@ -101,22 +115,24 @@ Column {
     Column {
       id: body
       width: scroller.width
+      // Room for the hover box above the first graph, which would otherwise be clipped.
+      topPadding: Style.space(10)
 
-      // Stocks tab
+      // Market and Commodities tabs
       Column {
         width: parent.width
         spacing: Style.space(7)
-        visible: panel.market.selectedTab === 0
+        visible: !panel.showsCurrencies
 
         ReorderColumn {
           id: stockList
           width: parent.width
           visible: !panel.editingList
-          count: panel.market.watchlist.length
-          onMoved: function (from, to) { panel.market.moveStock(from, to) }
+          count: panel.symbols.length
+          onMoved: function (from, to) { panel.market.moveSymbol(panel.group, from, to) }
 
           Repeater {
-            model: panel.editingList ? [] : panel.market.watchlist
+            model: panel.editingList ? [] : panel.symbols
 
             delegate: Draggable {
               id: stockRow
@@ -124,9 +140,13 @@ Column {
               required property int index
               readonly property var quote: panel.market.stockQuote(modelData)
               readonly property bool hasPrice: !!quote && !quote.error
+              readonly property var day: panel.market.intradaySeries[modelData]
               readonly property var points: panel.market.intraday
-                ? panel.market.intradaySeries[modelData] || []
+                ? (day ? day.points : [])
                 : hasPrice ? quote.history || [] : []
+              readonly property var labels: panel.market.intraday
+                ? panel.timeLabels(day ? day.times : [])
+                : hasPrice ? quote.historyDates || [] : []
 
               width: stockList.width
               list: stockList
@@ -149,13 +169,16 @@ Column {
                   : ""
                 change: panel.changeLabel(stockRow.points)
                 points: stockRow.points
+                labels: stockRow.labels
+                decimals: 2
+                hoverable: !stockRow.dragged
               }
             }
           }
         }
 
         Label {
-          visible: !panel.editingList && panel.market.watchlist.length === 0
+          visible: !panel.editingList && panel.symbols.length === 0
           text: panel.strings.t("picker.empty")
           color: panel.muted
         }
@@ -165,7 +188,8 @@ Column {
           visible: panel.editingList
           strings: panel.strings
           foreground: panel.foreground
-          watchlist: panel.market.watchlist
+          group: panel.group
+          watchlist: panel.symbols
           onToggled: function (symbol) { panel.market.toggleWatched(symbol) }
         }
 
@@ -191,7 +215,7 @@ Column {
       Column {
         width: parent.width
         spacing: Style.space(7)
-        visible: panel.market.selectedTab === 1
+        visible: panel.showsCurrencies
 
         ReorderColumn {
           id: currencyList
@@ -206,9 +230,13 @@ Column {
               id: currencyRow
               required property var modelData
               required property int index
-              readonly property var points: (panel.market.intraday
-                ? panel.market.intradaySeries[modelData.code]
-                : panel.market.currencyHistory[modelData.code]) || []
+              readonly property var day: panel.market.intradaySeries[modelData.code]
+              readonly property var points: panel.market.intraday
+                ? (day ? day.points : [])
+                : panel.market.currencyHistory[modelData.code] || []
+              readonly property var labels: panel.market.intraday
+                ? panel.timeLabels(day ? day.times : [])
+                : panel.market.currencyHistory.dates || []
 
               width: currencyList.width
               list: currencyList
@@ -223,6 +251,9 @@ Column {
                 value: panel.market.formatted(currencyRow.modelData.value, 4)
                 change: panel.changeLabel(currencyRow.points)
                 points: currencyRow.points
+                labels: currencyRow.labels
+                decimals: 4
+                hoverable: !currencyRow.dragged
               }
             }
           }
@@ -290,7 +321,7 @@ Column {
     // Only the stock list can be edited.
     Label {
       anchors.right: parent.right
-      visible: panel.market.selectedTab === 0
+      visible: !panel.showsCurrencies
       text: panel.editingList ? panel.strings.t("picker.done") : "󰒓 " + panel.strings.t("picker.edit")
       color: Commons.Color.accent
       MouseArea {

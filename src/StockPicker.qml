@@ -3,10 +3,11 @@ import qs.Commons
 import qs.Commons as Commons
 import "MarketData.js" as MarketData
 
-// Indexes and ETFs with a star each. Starred ones show on the Stocks tab.
+// What can be shown on a tab, with a star each: indexes and ETFs, or commodities.
 Column {
   id: root
 
+  property string group: "market"
   property var watchlist: []
   property var strings: null
   property color foreground: "white"
@@ -24,7 +25,7 @@ Column {
   }
 
   Repeater {
-    model: ["index", "etf"]
+    model: root.group === "commodity" ? ["commodity"] : ["index", "etf"]
 
     delegate: Column {
       id: section
@@ -35,7 +36,7 @@ Column {
       topPadding: Style.space(6)
 
       Label {
-        text: root.strings.t(section.modelData === "index" ? "picker.indexes" : "picker.etfs")
+        text: root.strings.t("picker." + section.modelData)
         color: root.foreground
         font.bold: true
       }

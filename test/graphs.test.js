@@ -26,6 +26,7 @@ describe("parseCurrencyHistory", () => {
     }))
 
     assert.deepEqual(history.EUR, [0.22, 0.23])
+    assert.deepEqual(history.dates, [daysAgo(2), daysAgo(1)])
   })
 
   test("rejects history with a missing rate", () => {
@@ -58,7 +59,7 @@ describe("parseIntradayResponse", () => {
   test("returns the prices, skipping gaps", () => {
     const raw = response("SPY", [100, null, 101])
 
-    assert.deepEqual(MarketData.parseIntradayResponse(raw, "SPY"), [100, 101])
+    assert.deepEqual(MarketData.parseIntradayResponse(raw, "SPY").points, [100, 101])
   })
 
   test("starts the line at the previous close", () => {
@@ -69,7 +70,22 @@ describe("parseIntradayResponse", () => {
       }] }
     })
 
-    assert.deepEqual(MarketData.parseIntradayResponse(raw, "SPY"), [99, 100, 101])
+    assert.deepEqual(MarketData.parseIntradayResponse(raw, "SPY").points, [99, 100, 101])
+  })
+
+  test("keeps each price with its time, skipping gaps in both", () => {
+    const raw = JSON.stringify({
+      chart: { result: [{
+        meta: { symbol: "SPY", chartPreviousClose: 99 },
+        timestamp: [1000, 2000, 3000],
+        indicators: { quote: [{ close: [100, null, 101] }] }
+      }] }
+    })
+
+    assert.deepEqual(MarketData.parseIntradayResponse(raw, "SPY"), {
+      points: [99, 100, 101],
+      times: [null, 1000, 3000]
+    })
   })
 
   test("rejects data for a different symbol than requested", () => {

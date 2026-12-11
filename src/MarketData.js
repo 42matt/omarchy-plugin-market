@@ -40,11 +40,26 @@ var STOCK_CATALOG = [
   { type: "etf", symbol: "VGK", name: "Vanguard Europe" },
   { type: "etf", symbol: "SCHD", name: "Schwab US Dividend" },
   { type: "etf", symbol: "BND", name: "Vanguard Total Bond" },
-  { type: "etf", symbol: "GLD", name: "SPDR Gold" }
+  { type: "etf", symbol: "GLD", name: "SPDR Gold" },
+
+  // Commodity futures (the nearest contract), also only from Yahoo.
+  { type: "commodity", symbol: "GC=F", label: "Gold", name: "per troy ounce", currency: "USD", providers: ["yahoo"] },
+  { type: "commodity", symbol: "SI=F", label: "Silver", name: "per troy ounce", currency: "USD", providers: ["yahoo"] },
+  { type: "commodity", symbol: "BZ=F", label: "Brent oil", name: "per barrel", currency: "USD", providers: ["yahoo"] },
+  { type: "commodity", symbol: "NG=F", label: "Natural gas", name: "per MMBtu", currency: "USD", providers: ["yahoo"] },
+  { type: "commodity", symbol: "CL=F", label: "WTI oil", name: "per barrel", currency: "USD", providers: ["yahoo"] },
+  { type: "commodity", symbol: "PL=F", label: "Platinum", name: "per troy ounce", currency: "USD", providers: ["yahoo"] },
+  { type: "commodity", symbol: "HG=F", label: "Copper", name: "per pound", currency: "USD", providers: ["yahoo"] },
+  { type: "commodity", symbol: "ZW=F", label: "Wheat", name: "per bushel", currency: "US¢", providers: ["yahoo"] },
+  { type: "commodity", symbol: "ZC=F", label: "Corn", name: "per bushel", currency: "US¢", providers: ["yahoo"] },
+  { type: "commodity", symbol: "KC=F", label: "Coffee", name: "per pound", currency: "US¢", providers: ["yahoo"] },
+  { type: "commodity", symbol: "SB=F", label: "Sugar", name: "per pound", currency: "US¢", providers: ["yahoo"] },
+  { type: "commodity", symbol: "CC=F", label: "Cocoa", name: "per tonne", currency: "USD", providers: ["yahoo"] }
 ]
 var STOCK_SYMBOLS = STOCK_CATALOG.map(function (stock) { return stock.symbol })
 var DEFAULT_WATCHLIST = ["^GSPC", "^FTSE", "^GDAXI", "WIG20.WA", "SWRD.AS"]
-var MAX_WATCHED = 10
+var DEFAULT_COMMODITIES = ["GC=F", "SI=F", "BZ=F", "NG=F"]
+var MAX_WATCHED = 10 // per list
 var HISTORY_DAYS = 31
 var MAX_HISTORY_ROWS = 40
 var MAX_INTRADAY_POINTS = 200 // also the limit for history built from shorter bars
@@ -77,23 +92,33 @@ function parseNasdaqPrice(value) {
   return typeof value === "string" ? parseDecimal(value.replace(/[$,]/g, "")) : NaN
 }
 
-// Keeps only known symbols, without duplicates, up to the limit.
+// Each symbol belongs to one tab's list: "commodity" or "market".
+function symbolGroup(symbol) {
+  var stock = findStock(symbol)
+  if (!stock) return ""
+  return stock.type === "commodity" ? "commodity" : "market"
+}
+
+// Keeps only the group's symbols, without duplicates, up to the limit. The group is "market" unless given.
 // A missing list means the user has not chosen yet; an empty one is a choice.
-function sanitizeWatchlist(list) {
-  if (!list || typeof list.length !== "number" || typeof list === "string") return DEFAULT_WATCHLIST.slice()
+function sanitizeWatchlist(list, group) {
+  group = group || "market"
+  if (!list || typeof list.length !== "number" || typeof list === "string")
+    return (group === "commodity" ? DEFAULT_COMMODITIES : DEFAULT_WATCHLIST).slice()
   var result = []
   for (var i = 0; i < list.length && result.length < MAX_WATCHED; i++) {
-    if (STOCK_SYMBOLS.indexOf(list[i]) !== -1 && result.indexOf(list[i]) === -1) result.push(list[i])
+    if (symbolGroup(list[i]) === group && result.indexOf(list[i]) === -1) result.push(list[i])
   }
   return result
 }
 
 // Stars or unstars a symbol. Returns a new list; adding past the limit changes nothing.
-function toggleWatched(list, symbol) {
-  var result = sanitizeWatchlist(list)
+function toggleWatched(list, symbol, group) {
+  group = group || "market"
+  var result = sanitizeWatchlist(list, group)
   var index = result.indexOf(symbol)
   if (index !== -1) result.splice(index, 1)
-  else if (STOCK_SYMBOLS.indexOf(symbol) !== -1 && result.length < MAX_WATCHED) result.push(symbol)
+  else if (symbolGroup(symbol) === group && result.length < MAX_WATCHED) result.push(symbol)
   return result
 }
 
@@ -137,7 +162,7 @@ function stockProviders(symbol) {
 // Empty for indexes, which have no currency.
 function stockCurrency(symbol) {
   var stock = findStock(symbol)
-  return stock && stock.type === "etf" ? stock.currency || "USD" : ""
+  return stock && stock.type !== "index" ? stock.currency || "USD" : ""
 }
 
 function stockLabel(symbol) {
@@ -216,7 +241,7 @@ function intradayUrl(id) {
   return symbol ? yahooChartUrl(symbol, "range=1d&interval=15m") : ""
 }
 
-// Returns { CODE: [oldest, ..., newest] } for every currency, or null.
+// Returns { CODE: [oldest, ..., newest] } for every currency, plus the matching `dates`, or null.
 function parseCurrencyHistory(raw) {
   if (typeof raw !== "string" || raw.length === 0 || raw.length > MAX_RESPONSE_CHARS) return null
   var data
@@ -224,7 +249,7 @@ function parseCurrencyHistory(raw) {
   if (!data || data.base !== "PLN" || !data.rates) return null
   var dates = Object.keys(data.rates).filter(isNotFutureDate).sort()
   if (dates.length < 2 || dates.length > MAX_HISTORY_ROWS) return null
-  var history = {}
+  var history = { dates: dates }
   for (var i = 0; i < CURRENCIES.length; i++) {
     var code = CURRENCIES[i].code
     var points = []
@@ -238,8 +263,9 @@ function parseCurrencyHistory(raw) {
   return history
 }
 
-// Returns the latest day's prices, oldest first, or null. The line starts at the
-// previous close, so it rises or falls in step with the day's change.
+// Returns the latest day as { points, times }, oldest first, or null. `times` are
+// Unix seconds. The line starts at the previous close, so it rises or falls in step
+// with the day's change; that first point has no time (null).
 function parseIntradayResponse(raw, id) {
   var symbol = intradaySymbol(id)
   if (!symbol || typeof raw !== "string" || raw.length === 0 || raw.length > MAX_RESPONSE_CHARS) return null
@@ -250,10 +276,21 @@ function parseIntradayResponse(raw, id) {
   var quotes = result.indicators && result.indicators.quote && result.indicators.quote[0]
   var closes = quotes && quotes.close
   if (!closes || !(closes.length <= MAX_INTRADAY_POINTS)) return null
-  var points = closes.filter(isFinitePositive)
+  var points = []
+  var times = []
+  for (var i = 0; i < closes.length; i++) {
+    if (!isFinitePositive(closes[i])) continue
+    var time = result.timestamp && result.timestamp[i]
+    points.push(closes[i])
+    times.push(isFinitePositive(time) ? time : null)
+  }
   if (points.length < 2) return null
   var previousClose = result.meta.chartPreviousClose
-  return isFinitePositive(previousClose) ? [previousClose].concat(points) : points
+  if (isFinitePositive(previousClose)) {
+    points.unshift(previousClose)
+    times.unshift(null)
+  }
+  return { points: points, times: times }
 }
 
 function parseCurrencyResponse(raw, provider) {
@@ -308,6 +345,7 @@ function buildQuote(symbol, rows, source) {
     date: valid[0].date,
     changePct: valid.length > 1 ? (valid[0].price / valid[1].price - 1) * 100 : null,
     history: valid.map(function (item) { return item.price }).reverse(),
+    historyDates: valid.map(function (item) { return item.date }).reverse(),
     source: source
   }
 }
@@ -391,6 +429,8 @@ if (typeof module !== "undefined" && module.exports) {
     MAX_WATCHED: MAX_WATCHED,
     sanitizeWatchlist: sanitizeWatchlist,
     toggleWatched: toggleWatched,
+    symbolGroup: symbolGroup,
+    DEFAULT_COMMODITIES: DEFAULT_COMMODITIES,
     sanitizeCurrencyOrder: sanitizeCurrencyOrder,
     moveItem: moveItem,
     percentChange: percentChange,

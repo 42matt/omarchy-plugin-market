@@ -12,6 +12,9 @@ Column {
   property string value: ""
   property string change: ""
   property var points: []
+  property var labels: []
+  property int decimals: 2
+  property bool hoverable: true
   property color foreground: "white"
   property bool stale: false
   property bool failed: false
@@ -47,6 +50,10 @@ Column {
     height: Style.space(32)
     visible: !root.failed
     points: root.points
+    labels: root.labels
+    decimals: root.decimals
+    hoverable: root.hoverable
+    foreground: root.foreground
     lineColor: root.falling ? Commons.Color.urgent : Commons.Color.accent
   }
 
