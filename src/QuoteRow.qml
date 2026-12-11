@@ -20,8 +20,6 @@ Column {
   property bool failed: false
 
   readonly property color muted: Qt.darker(foreground, 1.35)
-  // Green-or-red follows the graph itself: where it ends against where it starts.
-  readonly property bool falling: !!points && points.length > 1 && points[points.length - 1] < points[0]
 
   spacing: Style.space(4)
 
@@ -54,7 +52,6 @@ Column {
     decimals: root.decimals
     hoverable: root.hoverable
     foreground: root.foreground
-    lineColor: root.falling ? Commons.Color.urgent : Commons.Color.accent
   }
 
   Item {

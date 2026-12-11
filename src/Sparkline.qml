@@ -4,7 +4,8 @@ import qs.Commons
 import qs.Commons as Commons
 import "MarketData.js" as MarketData
 
-// A small line graph of `points`, oldest first. Shows a dash until there are two.
+// A small graph of `points`, oldest first. It is green where the value is above the
+// first point and red where it is below. Shows a dash until there are two points.
 // Hovering shows the nearest point's change since the start of the graph, its price,
 // and its label (date or time).
 Item {
@@ -14,7 +15,6 @@ Item {
   property var labels: []
   property int decimals: 2
   property bool hoverable: true
-  property color lineColor: "white"
   property color foreground: "white"
   readonly property bool drawable: !!points && points.length > 1
   // Space at both ends so the hover dot is not cut off at the first or last point.
@@ -40,6 +40,11 @@ Item {
     }
     return result
   }
+  // The height of the first point, which splits green from red.
+  readonly property real startY: path.length > 0 ? path[0].y : 0
+  // The line closed along the baseline, for the shading between them.
+  readonly property var area: path.length === 0 ? [] : [Qt.point(path[0].x, startY)]
+    .concat(path, [Qt.point(path[path.length - 1].x, startY), Qt.point(path[0].x, startY)])
   readonly property var marker: hoveredIndex >= 0 && hoveredIndex < path.length ? path[hoveredIndex] : null
   readonly property real hoveredChange: marker ? MarketData.percentChange([points[0], points[hoveredIndex]]) : 0
 
@@ -48,26 +53,70 @@ Item {
     enabled: root.hoverable
   }
 
-  Shape {
-    anchors.fill: parent
-    visible: root.drawable
-    preferredRendererType: Shape.CurveRenderer
+  // The same graph drawn twice: green clipped to above the baseline, red to below.
+  Repeater {
+    model: 2
 
-    ShapePath {
-      strokeColor: root.lineColor
-      strokeWidth: 1.5
-      fillColor: "transparent"
-      joinStyle: ShapePath.RoundJoin
-      capStyle: ShapePath.RoundCap
-      PathPolyline { path: root.path }
+    delegate: Item {
+      id: half
+      required property int index
+      readonly property bool above: index === 0
+      readonly property color tone: above ? Commons.Color.accent : Commons.Color.urgent
+
+      y: above ? 0 : root.startY
+      width: root.width
+      height: above ? root.startY : root.height - root.startY
+      visible: root.drawable
+      clip: true
+
+      Shape {
+        y: -half.y
+        width: root.width
+        height: root.height
+        preferredRendererType: Shape.CurveRenderer
+
+        // Shading, strongest far from the baseline.
+        ShapePath {
+          strokeColor: "transparent"
+          fillGradient: LinearGradient {
+            x1: 0
+            x2: 0
+            y1: half.above ? 0 : root.height
+            y2: root.startY
+            GradientStop { position: 0; color: Qt.alpha(half.tone, 0.55) }
+            GradientStop { position: 1; color: Qt.alpha(half.tone, 0.08) }
+          }
+          PathPolyline { path: root.area }
+        }
+
+        ShapePath {
+          strokeColor: half.tone
+          strokeWidth: 1.5
+          fillColor: "transparent"
+          joinStyle: ShapePath.RoundJoin
+          capStyle: ShapePath.RoundCap
+          PathPolyline { path: root.path }
+        }
+      }
     }
+  }
+
+  // The starting value.
+  Rectangle {
+    visible: root.drawable
+    x: root.sideMargin
+    y: Math.round(root.startY)
+    width: root.width - 2 * root.sideMargin
+    height: 1
+    color: root.foreground
+    opacity: 0.2
   }
 
   Label {
     anchors.centerIn: parent
     visible: !root.drawable
     text: "—"
-    color: root.lineColor
+    color: root.foreground
     opacity: 0.4
     font.pixelSize: Style.font.caption
   }
