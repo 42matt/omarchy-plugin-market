@@ -2,6 +2,14 @@
 
 Market is a small Omarchy bar plugin for a quick look at markets without opening a separate app.
 
+<img width="396" height="901" alt="image" src="https://github.com/user-attachments/assets/cd216d62-4407-4740-a66d-4aa055f6e251" />
+<img width="397" height="487" alt="image" src="https://github.com/user-attachments/assets/18f4d94e-fd6e-4e89-a9b6-8b745e50888d" />
+
+
+
+
+
+
 ## Features
 
 - **Market tab:** up to ten indexes or ETFs that you pick. It starts with the S&P 500, FTSE 100, DAX, WIG20 and SPDR MSCI World (SWRD.AS). Press **Edit** and click a star to add or remove one.
