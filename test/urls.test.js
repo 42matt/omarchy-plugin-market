@@ -20,6 +20,16 @@ describe("requestUrl (ETF prices)", () => {
   })
 })
 
+describe("requestUrl (indexes)", () => {
+  test("encodes the ^ in an index symbol", () => {
+    assert.ok(MarketData.requestUrl("yahoo", "^GSPC").includes("/chart/%5EGSPC?"))
+  })
+
+  test("asks for 90-minute bars for WIG20, which has no daily history", () => {
+    assert.ok(MarketData.requestUrl("yahoo", "WIG20.WA").endsWith("interval=90m"))
+  })
+})
+
 describe("isAllowedRequestUrl (ETF prices)", () => {
   test("rejects a foreign URL", () => {
     assert.equal(MarketData.isAllowedRequestUrl("https://evil.example/", "nasdaq", "SPY"), false)

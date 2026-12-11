@@ -10,24 +10,43 @@ BarWidget {
   moduleName: "42matt.market"
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
+  readonly property var translations: strings
 
   property bool popupOpen: false
   property int selectedTab: 0
   property var currencyQuotes: []
-  property var etfQuotes: []
-  property var pendingEtfQuotes: []
+  property var stockQuotes: []
+  // Graph data: currency history by code, and latest-day prices by ETF symbol or currency code.
+  property var currencyHistory: ({})
+  property var intradaySeries: ({})
+  // The symbols being fetched; fixed for one refresh even if the user edits the list.
+  property var fetchSymbols: []
+  property bool stockRefreshPending: false
+  property var pendingStockQuotes: []
   property bool currencyLoading: false
-  property bool etfLoading: false
+  property bool stockLoading: false
   property string currencyError: ""
-  property string etfError: ""
+  property string stockError: ""
   property int currencyProviderIndex: 0
-  property var failedEtfProviders: []
-  property int etfIndex: 0
-  property int etfProviderIndex: 0
-  property string activeEtfSymbol: ""
-  property string activeEtfProvider: ""
-  property string activeEtfUrl: ""
+  property var failedStockProviders: []
+  property int stockIndex: 0
+  property int stockProviderIndex: 0
+  property string activeStockSymbol: ""
+  property string activeStockProvider: ""
+  property string activeStockUrl: ""
   readonly property color contentForeground: root.bar ? root.bar.foreground : Commons.Color.popups.text
+  readonly property bool loading: currencyLoading || stockLoading || fetcher.busy
+
+  // Saved in this widget's entry in shell.json.
+  readonly property var watchlist: MarketData.sanitizeWatchlist(setting("watchlist", null))
+  readonly property bool intraday: setting("intraday", false) === true
+  readonly property string watchlistKey: watchlist.join(",")
+
+  onWatchlistKeyChanged: {
+    if (!popupOpen) return
+    startStockRefresh()
+    fetchGraphs()
+  }
 
   function close() { popupOpen = false }
 
@@ -38,7 +57,59 @@ BarWidget {
 
   function refresh() {
     fetchCurrencies()
-    startEtfRefresh()
+    startStockRefresh()
+    fetchGraphs()
+  }
+
+  function saveSetting(name, value) {
+    var entry = { id: root.moduleName }
+    for (var key in root.settings) if (key !== "id") entry[key] = root.settings[key]
+    entry[name] = value
+    // Applied locally first so the popup changes on the click itself.
+    root.settings = entry
+    if (root.bar && root.bar.shell && typeof root.bar.shell.updateEntryInline === "function")
+      root.bar.shell.updateEntryInline(root.moduleName, entry)
+  }
+
+  function toggleWatched(symbol) {
+    saveSetting("watchlist", MarketData.toggleWatched(watchlist, symbol))
+  }
+
+  function toggleIntraday() {
+    saveSetting("intraday", !intraday)
+    fetchGraphs()
+  }
+
+  // ETF history arrives with the ETF quotes, so only the rest is fetched here.
+  function fetchGraphs() {
+    if (!intraday) {
+      fetcher.request("history", MarketData.currencyHistoryUrl())
+      return
+    }
+    var ids = watchlist.concat(MarketData.CURRENCIES.map(function (currency) { return currency.code }))
+    for (var i = 0; i < ids.length; i++)
+      fetcher.request("day:" + ids[i], MarketData.intradayUrl(ids[i]))
+  }
+
+  // A failed download keeps the graph already shown.
+  function finishGraphRequest(key, raw) {
+    if (key === "history") {
+      var history = MarketData.parseCurrencyHistory(raw)
+      if (history) currencyHistory = history
+      return
+    }
+    var id = key.slice("day:".length)
+    var points = MarketData.parseIntradayResponse(raw, id)
+    if (!points) return
+    var next = Object.assign({}, intradaySeries)
+    next[id] = points
+    intradaySeries = next
+  }
+
+  function stockQuote(symbol) {
+    for (var i = 0; i < stockQuotes.length; i++)
+      if (stockQuotes[i].symbol === symbol) return stockQuotes[i]
+    return null
   }
 
   function fetchCurrencies() {
@@ -62,12 +133,7 @@ BarWidget {
       launchCurrencyProvider()
       return
     }
-    currencyProcess.command = [
-      "curl", "-fsS", "--max-time", "5", "--max-filesize", String(MarketData.MAX_RESPONSE_CHARS),
-      "--proto", "=https", "--max-redirs", "0",
-      "-H", "User-Agent: 42matt.market/0.1.0 (Omarchy shell plugin)",
-      "-H", "Accept: application/json, text/plain, */*", url
-    ]
+    currencyProcess.command = MarketData.curlCommand(url)
     currencyProcess.running = true
   }
 
@@ -95,96 +161,95 @@ BarWidget {
     }
   }
 
-  function startEtfRefresh() {
-    pendingEtfQuotes = []
-    failedEtfProviders = []
-    etfError = ""
-    etfIndex = 0
-    etfProviderIndex = 0
-    etfLoading = true
-    fetchNextEtf()
+  function startStockRefresh() {
+    // Restarting mid-request would mix up the answers, so run again afterwards.
+    if (stockLoading) {
+      stockRefreshPending = true
+      return
+    }
+    fetchSymbols = watchlist.slice()
+    pendingStockQuotes = []
+    failedStockProviders = []
+    stockError = ""
+    stockIndex = 0
+    stockProviderIndex = 0
+    stockLoading = true
+    fetchNextStock()
   }
 
-  function fetchNextEtf() {
-    if (etfIndex >= MarketData.ETF_SYMBOLS.length) {
-      etfQuotes = mergeEtfQuotes(pendingEtfQuotes, etfQuotes)
-      etfLoading = false
+  function fetchNextStock() {
+    if (stockIndex >= fetchSymbols.length) {
+      stockQuotes = mergeStockQuotes(pendingStockQuotes, stockQuotes)
+      stockLoading = false
+      if (stockRefreshPending) {
+        stockRefreshPending = false
+        startStockRefresh()
+      }
       return
     }
-    activeEtfSymbol = MarketData.ETF_SYMBOLS[etfIndex]
-    while (etfProviderIndex < MarketData.ETF_PROVIDERS.length &&
-           failedEtfProviders.indexOf(MarketData.ETF_PROVIDERS[etfProviderIndex]) !== -1)
-      etfProviderIndex++
-    if (etfProviderIndex >= MarketData.ETF_PROVIDERS.length) {
-      etfError = strings.t("errors.noEtfData").arg(activeEtfSymbol)
-      pendingEtfQuotes = pendingEtfQuotes.concat([{ symbol: activeEtfSymbol, error: true }])
-      etfIndex++
-      etfProviderIndex = 0
-      fetchNextEtf()
+    activeStockSymbol = fetchSymbols[stockIndex]
+    var providers = MarketData.stockProviders(activeStockSymbol)
+    // Skip a provider that already failed, unless it is the only one for this symbol.
+    while (providers.length > 1 && stockProviderIndex < providers.length &&
+           failedStockProviders.indexOf(providers[stockProviderIndex]) !== -1)
+      stockProviderIndex++
+    if (stockProviderIndex >= providers.length) {
+      stockError = strings.t("errors.noStockData").arg(MarketData.stockLabel(activeStockSymbol))
+      pendingStockQuotes = pendingStockQuotes.concat([{ symbol: activeStockSymbol, error: true }])
+      stockIndex++
+      stockProviderIndex = 0
+      fetchNextStock()
       return
     }
-    activeEtfProvider = MarketData.ETF_PROVIDERS[etfProviderIndex]
-    activeEtfUrl = MarketData.requestUrl(activeEtfProvider, activeEtfSymbol)
-    if (!MarketData.isAllowedRequestUrl(activeEtfUrl, activeEtfProvider, activeEtfSymbol)) {
-      etfError = strings.t("errors.blockedUrl")
-      etfIndex++
-      etfProviderIndex = 0
-      fetchNextEtf()
+    activeStockProvider = providers[stockProviderIndex]
+    activeStockUrl = MarketData.requestUrl(activeStockProvider, activeStockSymbol)
+    if (!MarketData.isAllowedRequestUrl(activeStockUrl, activeStockProvider, activeStockSymbol)) {
+      stockError = strings.t("errors.blockedUrl")
+      stockIndex++
+      stockProviderIndex = 0
+      fetchNextStock()
       return
     }
-    etfProcess.command = [
-      "curl", "-fsS", "--max-time", "5", "--max-filesize", String(MarketData.MAX_RESPONSE_CHARS),
-      "--proto", "=https", "--max-redirs", "0",
-      "-H", "User-Agent: 42matt.market/0.1.0 (Omarchy shell plugin)",
-      "-H", "Accept: application/json, text/plain, */*", activeEtfUrl
-    ]
-    etfProcess.running = true
+    stockProcess.command = MarketData.curlCommand(activeStockUrl)
+    stockProcess.running = true
   }
 
-  function finishEtfRequest(raw) {
-    if (activeEtfUrl !== MarketData.requestUrl(activeEtfProvider, activeEtfSymbol) ||
-        !MarketData.isAllowedRequestUrl(activeEtfUrl, activeEtfProvider, activeEtfSymbol)) {
-      etfError = strings.t("errors.blockedUrl")
-      etfProviderIndex = MarketData.ETF_PROVIDERS.length
-      fetchNextEtf()
+  function finishStockRequest(raw) {
+    if (activeStockUrl !== MarketData.requestUrl(activeStockProvider, activeStockSymbol) ||
+        !MarketData.isAllowedRequestUrl(activeStockUrl, activeStockProvider, activeStockSymbol)) {
+      stockError = strings.t("errors.blockedUrl")
+      stockProviderIndex = MarketData.stockProviders(activeStockSymbol).length
+      fetchNextStock()
       return
     }
-    var quote = activeEtfProvider === "nasdaq"
-      ? MarketData.parseNasdaqResponse(raw, activeEtfSymbol)
-      : activeEtfProvider === "stooq"
-        ? MarketData.parseStooqResponse(raw, activeEtfSymbol)
-        : MarketData.parseYahooResponse(raw, activeEtfSymbol)
+    var quote = activeStockProvider === "nasdaq"
+      ? MarketData.parseNasdaqResponse(raw, activeStockSymbol)
+      : activeStockProvider === "stooq"
+        ? MarketData.parseStooqResponse(raw, activeStockSymbol)
+        : MarketData.parseYahooResponse(raw, activeStockSymbol)
     if (quote) {
-      pendingEtfQuotes = pendingEtfQuotes.concat([quote])
-      etfIndex++
-      etfProviderIndex = 0
+      pendingStockQuotes = pendingStockQuotes.concat([quote])
+      stockIndex++
+      stockProviderIndex = 0
     } else {
-      if (failedEtfProviders.indexOf(activeEtfProvider) === -1)
-        failedEtfProviders = failedEtfProviders.concat([activeEtfProvider])
-      etfProviderIndex++
+      if (failedStockProviders.indexOf(activeStockProvider) === -1)
+        failedStockProviders = failedStockProviders.concat([activeStockProvider])
+      stockProviderIndex++
     }
-    fetchNextEtf()
+    fetchNextStock()
   }
 
-  function mergeEtfQuotes(updated, previous) {
+  function mergeStockQuotes(updated, previous) {
     var result = []
-    for (var i = 0; i < MarketData.ETF_SYMBOLS.length; i++) {
-      var symbol = MarketData.ETF_SYMBOLS[i]
+    for (var i = 0; i < fetchSymbols.length; i++) {
+      var symbol = fetchSymbols[i]
       var quote = null
       for (var j = 0; j < updated.length; j++)
         if (updated[j].symbol === symbol && !updated[j].error) quote = updated[j]
       if (!quote) {
         for (var k = 0; k < previous.length; k++) {
-          if (previous[k].symbol === symbol && !previous[k].error) {
-            quote = {
-              symbol: previous[k].symbol,
-              price: previous[k].price,
-              date: previous[k].date,
-              changePct: previous[k].changePct,
-              source: previous[k].source,
-              lastKnown: true
-            }
-          }
+          if (previous[k].symbol === symbol && !previous[k].error)
+            quote = Object.assign({}, previous[k], { lastKnown: true })
         }
       }
       result.push(quote || { symbol: symbol, error: true })
@@ -230,11 +295,16 @@ BarWidget {
   }
 
   Process {
-    id: etfProcess
+    id: stockProcess
     stdout: StdioCollector {
       waitForEnd: true
-      onStreamFinished: root.finishEtfRequest(String(text || ""))
+      onStreamFinished: root.finishStockRequest(String(text || ""))
     }
+  }
+
+  SeriesFetcher {
+    id: fetcher
+    onReceived: function (key, raw) { root.finishGraphRequest(key, raw) }
   }
 
   PopupCard {
@@ -244,212 +314,19 @@ BarWidget {
     owner: root
     open: root.popupOpen
     contentWidth: popup.fittedContentWidth(Style.space(380))
-    contentHeight: popup.fittedContentHeight(contentColumn.implicitHeight)
+    contentHeight: popup.fittedContentHeight(content.implicitHeight)
 
-    Column {
-      id: contentColumn
-      width: parent.width
-      spacing: Style.space(10)
+    Flickable {
+      anchors.fill: parent
+      contentHeight: content.implicitHeight
+      boundsBehavior: Flickable.StopAtBounds
+      clip: true
 
-      Row {
+      MarketPanel {
+        id: content
         width: parent.width
-        spacing: Style.space(10)
-
-        Text {
-          textFormat: Text.PlainText
-          text: strings.t("panel.title")
-          color: root.contentForeground
-          font.family: Style.font.family
-          font.pixelSize: Style.font.subtitle
-          font.bold: true
-          anchors.verticalCenter: parent.verticalCenter
-        }
-
-        Item { width: 1; height: 1 }
-
-        Text {
-          textFormat: Text.PlainText
-          text: root.currencyLoading || root.etfLoading ? strings.t("panel.updating") : strings.t("panel.refresh")
-          color: root.contentForeground
-          font.family: Style.font.family
-          font.pixelSize: Style.font.body
-          anchors.verticalCenter: parent.verticalCenter
-          MouseArea {
-            anchors.fill: parent
-            enabled: !root.currencyLoading && !root.etfLoading
-            onClicked: root.refresh()
-          }
-        }
-      }
-
-      Row {
-        spacing: Style.space(14)
-
-        Repeater {
-          model: [strings.t("tabs.etf"), strings.t("tabs.currencies")]
-          delegate: Text {
-            required property int index
-            required property string modelData
-            textFormat: Text.PlainText
-            text: modelData
-            color: root.selectedTab === index ? Commons.Color.accent : Qt.darker(root.contentForeground, 1.35)
-            font.family: Style.font.family
-            font.pixelSize: Style.font.body
-            font.bold: root.selectedTab === index
-            MouseArea {
-              anchors.fill: parent
-              onClicked: root.selectedTab = index
-            }
-          }
-        }
-      }
-
-      Rectangle {
-        width: parent.width
-        height: 1
-        color: Qt.darker(root.contentForeground, 2.0)
-      }
-
-      Column {
-        width: parent.width
-        spacing: Style.space(7)
-        visible: root.selectedTab === 0
-
-        Repeater {
-          model: root.etfQuotes
-          delegate: Row {
-            required property var modelData
-            width: parent.width
-            spacing: Style.space(8)
-
-            Text {
-              textFormat: Text.PlainText
-              text: modelData.symbol
-              color: root.contentForeground
-              font.family: Style.font.family
-              font.pixelSize: Style.font.body
-              width: Style.space(48)
-            }
-            Text {
-              textFormat: Text.PlainText
-              text: modelData.error ? "Unavailable" : formatted(modelData.price, 2)
-              color: modelData.error ? Commons.Color.urgent : root.contentForeground
-              font.family: Style.font.family
-              font.pixelSize: Style.font.body
-            }
-            Text {
-              textFormat: Text.PlainText
-              text: modelData.error ? "" : ageLabel(modelData.date) +
-                    (modelData.lastKnown ? " · " + strings.t("data.lastKnown") : "") +
-                (modelData.changePct === null || modelData.changePct === undefined
-                  ? "" : " · " + (modelData.changePct >= 0 ? "+" : "") + formatted(modelData.changePct, 2) + "%") +
-                " · " + modelData.source
-              color: modelData.error ? Commons.Color.urgent :
-                (MarketData.quoteStatus(modelData.date, new Date()).stale ? Commons.Color.urgent : Qt.darker(root.contentForeground, 1.35))
-              font.family: Style.font.family
-              font.pixelSize: Style.font.caption
-              anchors.verticalCenter: parent.verticalCenter
-            }
-          }
-        }
-
-        Text {
-          textFormat: Text.PlainText
-          visible: root.etfLoading && root.etfQuotes.length === 0
-          text: strings.t("data.loadingEtf")
-          color: Qt.darker(root.contentForeground, 1.35)
-          font.family: Style.font.family
-          font.pixelSize: Style.font.body
-        }
-        Text {
-          textFormat: Text.PlainText
-          visible: root.etfError !== ""
-          text: root.etfError
-          color: Commons.Color.urgent
-          wrapMode: Text.Wrap
-          width: parent.width
-          font.family: Style.font.family
-          font.pixelSize: Style.font.caption
-        }
-        Text {
-          textFormat: Text.PlainText
-          visible: root.etfQuotes.length > 0 && !root.etfLoading
-          text: strings.t("data.etfNote")
-          color: Qt.darker(root.contentForeground, 1.35)
-          wrapMode: Text.Wrap
-          width: parent.width
-          font.family: Style.font.family
-          font.pixelSize: Style.font.caption
-        }
-      }
-
-      Column {
-        width: parent.width
-        spacing: Style.space(7)
-        visible: root.selectedTab === 1
-
-        Repeater {
-          model: root.currencyQuotes
-          delegate: Row {
-            required property var modelData
-            width: parent.width
-            spacing: Style.space(8)
-
-            Text {
-              textFormat: Text.PlainText
-              text: "1 PLN → " + modelData.code
-              color: root.contentForeground
-              font.family: Style.font.family
-              font.pixelSize: Style.font.body
-              width: Style.space(130)
-            }
-            Text {
-              textFormat: Text.PlainText
-              text: formatted(modelData.value, 4)
-              color: root.contentForeground
-              font.family: Style.font.family
-              font.pixelSize: Style.font.body
-            }
-            Text {
-              textFormat: Text.PlainText
-              text: ageLabel(modelData.date) + " · " + modelData.source
-              color: MarketData.quoteStatus(modelData.date, new Date()).stale
-                ? Commons.Color.urgent : Qt.darker(root.contentForeground, 1.35)
-              font.family: Style.font.family
-              font.pixelSize: Style.font.caption
-              anchors.verticalCenter: parent.verticalCenter
-            }
-          }
-        }
-
-        Text {
-          textFormat: Text.PlainText
-          visible: root.currencyQuotes.length === 0 && root.currencyLoading
-          text: strings.t("data.loadingRates")
-          color: Qt.darker(root.contentForeground, 1.35)
-          font.family: Style.font.family
-          font.pixelSize: Style.font.body
-        }
-        Text {
-          textFormat: Text.PlainText
-          visible: root.currencyError !== ""
-          text: root.currencyError
-          color: Commons.Color.urgent
-          wrapMode: Text.Wrap
-          width: parent.width
-          font.family: Style.font.family
-          font.pixelSize: Style.font.caption
-        }
-        Text {
-          textFormat: Text.PlainText
-          visible: root.currencyQuotes.length > 0
-          text: root.currencyQuotes.length > 0
-            ? strings.t("data.rateAsOf").arg(root.currencyQuotes[0].date).arg(root.currencyQuotes[0].source)
-            : ""
-          color: Qt.darker(root.contentForeground, 1.35)
-          font.family: Style.font.family
-          font.pixelSize: Style.font.caption
-        }
+        market: root
+        strings: root.translations
       }
     }
   }

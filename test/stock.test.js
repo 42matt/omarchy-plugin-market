@@ -123,6 +123,17 @@ describe("parseYahooResponse", () => {
     assert.ok(Math.abs(quote.changePct - 10) < 0.001)
   })
 
+  test("takes the last bar of each day when there are several", () => {
+    const sameDay = (isoDate, hour) => Date.parse(`${isoDate}T${hour}:00:00Z`) / 1000
+    const bars = [
+      sameDay(PREVIOUS_DATE, "09"), sameDay(PREVIOUS_DATE, "15"),
+      sameDay(LATEST_DATE, "09"), sameDay(LATEST_DATE, "15")
+    ]
+    const quote = MarketData.parseYahooResponse(yahooResponse(bars, [90, 100, 105, 110]), "WIG20.WA")
+
+    assert.deepEqual(quote.history, [100, 110])
+  })
+
   test("rejects prices that are not numbers", () => {
     const response = yahooResponse(timestamps, ["100", true])
 

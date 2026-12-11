@@ -9,8 +9,46 @@ var CURRENCIES = [
   { code: "CNY", name: "Chinese yuan" }
 ]
 
-var ETF_SYMBOLS = ["SPY", "QQQ", "VT"]
-var ETF_PROVIDERS = ["nasdaq", "stooq", "yahoo"]
+// The ETFs the user can choose from. Names are fund names, so they are not translated.
+// The instruments the user can choose from. `label` is shown instead of the symbol.
+// ETF prices are in US dollars unless `currency` says otherwise; indexes are in points.
+// Names are proper names, so they are not translated.
+var STOCK_CATALOG = [
+  // Only Yahoo carries these indexes.
+  { type: "index", symbol: "^GSPC", label: "S&P 500", name: "United States", providers: ["yahoo"] },
+  { type: "index", symbol: "^FTSE", label: "FTSE 100", name: "United Kingdom", providers: ["yahoo"] },
+  { type: "index", symbol: "^GDAXI", label: "DAX", name: "Germany", providers: ["yahoo"] },
+  // Yahoo has no daily history for WIG20, so it is built from 90-minute bars.
+  { type: "index", symbol: "WIG20.WA", label: "WIG20", name: "Warsaw", providers: ["yahoo"], interval: "90m" },
+  { type: "index", symbol: "^DJI", label: "Dow Jones", name: "United States", providers: ["yahoo"] },
+  { type: "index", symbol: "^IXIC", label: "Nasdaq Comp.", name: "United States", providers: ["yahoo"] },
+  { type: "index", symbol: "^STOXX50E", label: "Stoxx 50", name: "Eurozone", providers: ["yahoo"] },
+  { type: "index", symbol: "^FCHI", label: "CAC 40", name: "France", providers: ["yahoo"] },
+  { type: "index", symbol: "^N225", label: "Nikkei 225", name: "Japan", providers: ["yahoo"] },
+
+  // Listed in Amsterdam, which only Yahoo covers.
+  { type: "etf", symbol: "SWRD.AS", name: "SPDR MSCI World", currency: "EUR", providers: ["yahoo"] },
+  { type: "etf", symbol: "SPY", name: "SPDR S&P 500" },
+  { type: "etf", symbol: "VOO", name: "Vanguard S&P 500" },
+  { type: "etf", symbol: "VTI", name: "Vanguard Total US Market" },
+  { type: "etf", symbol: "VT", name: "Vanguard Total World" },
+  { type: "etf", symbol: "QQQ", name: "Invesco Nasdaq-100" },
+  { type: "etf", symbol: "DIA", name: "SPDR Dow Jones" },
+  { type: "etf", symbol: "IWM", name: "iShares Russell 2000" },
+  { type: "etf", symbol: "VEA", name: "Vanguard Developed Markets" },
+  { type: "etf", symbol: "VWO", name: "Vanguard Emerging Markets" },
+  { type: "etf", symbol: "VGK", name: "Vanguard Europe" },
+  { type: "etf", symbol: "SCHD", name: "Schwab US Dividend" },
+  { type: "etf", symbol: "BND", name: "Vanguard Total Bond" },
+  { type: "etf", symbol: "GLD", name: "SPDR Gold" }
+]
+var STOCK_SYMBOLS = STOCK_CATALOG.map(function (stock) { return stock.symbol })
+var DEFAULT_WATCHLIST = ["^GSPC", "^FTSE", "^GDAXI", "WIG20.WA", "SWRD.AS"]
+var MAX_WATCHED = 5
+var HISTORY_DAYS = 31
+var MAX_HISTORY_ROWS = 40
+var MAX_INTRADAY_POINTS = 200 // also the limit for history built from shorter bars
+var STOCK_PROVIDERS = ["nasdaq", "stooq", "yahoo"]
 var CURRENCY_PROVIDERS = ["frankfurter", "exchange-rate-api"]
 var MAX_RESPONSE_CHARS = 32768
 
@@ -39,21 +77,72 @@ function parseNasdaqPrice(value) {
   return typeof value === "string" ? parseDecimal(value.replace(/[$,]/g, "")) : NaN
 }
 
-function requestUrl(provider, symbol, today) {
-  if (ETF_SYMBOLS.indexOf(symbol) === -1) return ""
-  var endDate = isDate(today) ? today : new Date().toISOString().slice(0, 10)
+// Keeps only known symbols, without duplicates, up to the limit.
+// A missing list means the user has not chosen yet; an empty one is a choice.
+function sanitizeWatchlist(list) {
+  if (!list || typeof list.length !== "number" || typeof list === "string") return DEFAULT_WATCHLIST.slice()
+  var result = []
+  for (var i = 0; i < list.length && result.length < MAX_WATCHED; i++) {
+    if (STOCK_SYMBOLS.indexOf(list[i]) !== -1 && result.indexOf(list[i]) === -1) result.push(list[i])
+  }
+  return result
+}
+
+// Stars or unstars a symbol. Returns a new list; adding past the limit changes nothing.
+function toggleWatched(list, symbol) {
+  var result = sanitizeWatchlist(list)
+  var index = result.indexOf(symbol)
+  if (index !== -1) result.splice(index, 1)
+  else if (STOCK_SYMBOLS.indexOf(symbol) !== -1 && result.length < MAX_WATCHED) result.push(symbol)
+  return result
+}
+
+function findStock(symbol) {
+  for (var i = 0; i < STOCK_CATALOG.length; i++)
+    if (STOCK_CATALOG[i].symbol === symbol) return STOCK_CATALOG[i]
+  return null
+}
+
+// The providers that carry this symbol, in the order to try them.
+function stockProviders(symbol) {
+  var stock = findStock(symbol)
+  return stock ? stock.providers || STOCK_PROVIDERS : []
+}
+
+// Empty for indexes, which have no currency.
+function stockCurrency(symbol) {
+  var stock = findStock(symbol)
+  return stock && stock.type === "etf" ? stock.currency || "USD" : ""
+}
+
+function stockLabel(symbol) {
+  var stock = findStock(symbol)
+  return stock ? stock.label || stock.symbol : ""
+}
+
+function yahooChartUrl(symbol, query) {
+  return "https://query1.finance.yahoo.com/v8/finance/chart/" + symbol.replace("^", "%5E") + "?" + query
+}
+
+function historyStartDate(endDate) {
   var start = new Date(endDate + "T00:00:00Z")
-  start.setUTCDate(start.getUTCDate() - 10)
-  var startDate = start.toISOString().slice(0, 10)
+  start.setUTCDate(start.getUTCDate() - HISTORY_DAYS)
+  return start.toISOString().slice(0, 10)
+}
+
+function requestUrl(provider, symbol, today) {
+  if (stockProviders(symbol).indexOf(provider) === -1) return ""
+  var endDate = isDate(today) ? today : new Date().toISOString().slice(0, 10)
+  var startDate = historyStartDate(endDate)
   if (provider === "nasdaq")
     return "https://api.nasdaq.com/api/quote/" + symbol + "/historical?assetclass=etf&fromdate=" +
-      startDate + "&todate=" + endDate + "&limit=20"
+      startDate + "&todate=" + endDate + "&limit=" + MAX_HISTORY_ROWS
   if (provider === "stooq") {
     return "https://stooq.com/q/d/l/?s=" + symbol.toLowerCase() + ".us&i=d&d1=" +
       startDate.replace(/-/g, "") + "&d2=" + endDate.replace(/-/g, "")
   }
   if (provider === "yahoo")
-    return "https://query1.finance.yahoo.com/v8/finance/chart/" + symbol + "?range=5d&interval=1d"
+    return yahooChartUrl(symbol, "range=1mo&interval=" + (findStock(symbol).interval || "1d"))
   return ""
 }
 
@@ -71,6 +160,75 @@ function currencyUrl(provider) {
 
 function isAllowedCurrencyUrl(url, provider) {
   return typeof url === "string" && url !== "" && url === currencyUrl(provider)
+}
+
+// Every request goes through curl with the same limits.
+function curlCommand(url) {
+  return [
+    "curl", "-fsS", "--max-time", "5", "--max-filesize", String(MAX_RESPONSE_CHARS),
+    "--proto", "=https", "--max-redirs", "0",
+    "-H", "User-Agent: 42matt.market/0.1.0 (Omarchy shell plugin)",
+    "-H", "Accept: application/json, text/plain, */*", url
+  ]
+}
+
+function currencyHistoryUrl(today) {
+  var endDate = isDate(today) ? today : new Date().toISOString().slice(0, 10)
+  return "https://api.frankfurter.dev/v1/" + historyStartDate(endDate) +
+    "..?base=PLN&symbols=EUR,USD,GBP,CHF,JPY,CNY"
+}
+
+// id is an ETF symbol or a currency code. Only Yahoo offers intraday data.
+function intradaySymbol(id) {
+  if (STOCK_SYMBOLS.indexOf(id) !== -1) return id
+  for (var i = 0; i < CURRENCIES.length; i++)
+    if (CURRENCIES[i].code === id) return "PLN" + id + "=X"
+  return ""
+}
+
+function intradayUrl(id) {
+  var symbol = intradaySymbol(id)
+  return symbol ? yahooChartUrl(symbol, "range=1d&interval=15m") : ""
+}
+
+// Returns { CODE: [oldest, ..., newest] } for every currency, or null.
+function parseCurrencyHistory(raw) {
+  if (typeof raw !== "string" || raw.length === 0 || raw.length > MAX_RESPONSE_CHARS) return null
+  var data
+  try { data = JSON.parse(raw) } catch (error) { return null }
+  if (!data || data.base !== "PLN" || !data.rates) return null
+  var dates = Object.keys(data.rates).filter(isNotFutureDate).sort()
+  if (dates.length < 2 || dates.length > MAX_HISTORY_ROWS) return null
+  var history = {}
+  for (var i = 0; i < CURRENCIES.length; i++) {
+    var code = CURRENCIES[i].code
+    var points = []
+    for (var j = 0; j < dates.length; j++) {
+      var value = data.rates[dates[j]] && data.rates[dates[j]][code]
+      if (!isFinitePositive(value)) return null
+      points.push(value)
+    }
+    history[code] = points
+  }
+  return history
+}
+
+// Returns the latest day's prices, oldest first, or null. The line starts at the
+// previous close, so it rises or falls in step with the day's change.
+function parseIntradayResponse(raw, id) {
+  var symbol = intradaySymbol(id)
+  if (!symbol || typeof raw !== "string" || raw.length === 0 || raw.length > MAX_RESPONSE_CHARS) return null
+  var data
+  try { data = JSON.parse(raw) } catch (error) { return null }
+  var result = data && data.chart && data.chart.result && data.chart.result[0]
+  if (!result || !result.meta || result.meta.symbol !== symbol) return null
+  var quotes = result.indicators && result.indicators.quote && result.indicators.quote[0]
+  var closes = quotes && quotes.close
+  if (!closes || !(closes.length <= MAX_INTRADAY_POINTS)) return null
+  var points = closes.filter(isFinitePositive)
+  if (points.length < 2) return null
+  var previousClose = result.meta.chartPreviousClose
+  return isFinitePositive(previousClose) ? [previousClose].concat(points) : points
 }
 
 function parseCurrencyResponse(raw, provider) {
@@ -108,61 +266,54 @@ function parseCurrencyResponse(raw, provider) {
   return rates
 }
 
-function parseStooqResponse(raw, symbol) {
-  if (ETF_SYMBOLS.indexOf(symbol) === -1 || typeof raw !== "string" ||
-      raw.length === 0 || raw.length > MAX_RESPONSE_CHARS) return null
-  var lines = raw.trim().split(/\r?\n/)
-  if (lines.length < 2 || lines.length > 20 ||
-      lines[0].toLowerCase() !== "date,open,high,low,close,volume") return null
-  var latest = null
-  var previous = null
-  for (var i = lines.length - 1; i > 0; i--) {
-    var fields = lines[i].split(",")
-    if (fields.length < 5) continue
-    var date = fields[0]
-    var close = parseDecimal(fields[4])
-    if (isNotFutureDate(date) && isFinitePositive(close)) {
-      if (!latest) latest = { price: close, date: date }
-      else if (date < latest.date) {
-        previous = close
-        break
-      }
-    }
+// rows are { date, price }, newest first. Invalid rows, and rows that are not
+// older than the one before them, are skipped.
+function buildQuote(symbol, rows, source) {
+  var valid = []
+  for (var i = 0; i < rows.length; i++) {
+    var row = rows[i]
+    if (isNotFutureDate(row.date) && isFinitePositive(row.price) &&
+        (valid.length === 0 || row.date < valid[valid.length - 1].date))
+      valid.push(row)
   }
-  if (!latest) return null
+  if (valid.length === 0) return null
   return {
     symbol: symbol,
-    price: latest.price,
-    date: latest.date,
-    changePct: isFinitePositive(previous) ? (latest.price / previous - 1) * 100 : null,
-    source: "Stooq"
+    price: valid[0].price,
+    date: valid[0].date,
+    changePct: valid.length > 1 ? (valid[0].price / valid[1].price - 1) * 100 : null,
+    history: valid.map(function (item) { return item.price }).reverse(),
+    source: source
   }
 }
 
+function parseStooqResponse(raw, symbol) {
+  if (STOCK_SYMBOLS.indexOf(symbol) === -1 || typeof raw !== "string" ||
+      raw.length === 0 || raw.length > MAX_RESPONSE_CHARS) return null
+  var lines = raw.trim().split(/\r?\n/)
+  if (lines.length < 2 || lines.length > MAX_HISTORY_ROWS + 1 ||
+      lines[0].toLowerCase() !== "date,open,high,low,close,volume") return null
+  var rows = lines.slice(1).reverse().map(function (line) {
+    var fields = line.split(",")
+    return { date: fields[0], price: parseDecimal(fields[4]) }
+  })
+  return buildQuote(symbol, rows, "Stooq")
+}
+
 function parseNasdaqResponse(raw, symbol) {
-  if (ETF_SYMBOLS.indexOf(symbol) === -1 || typeof raw !== "string" ||
+  if (STOCK_SYMBOLS.indexOf(symbol) === -1 || typeof raw !== "string" ||
       raw.length === 0 || raw.length > MAX_RESPONSE_CHARS) return null
   var data
   try { data = JSON.parse(raw) } catch (error) { return null }
   if (!data || !data.data || data.data.symbol !== symbol) return null
-  var rows = data.data.tradesTable && data.data.tradesTable.rows
-  if (!rows || rows.length === 0 || rows.length > 20 || !rows[0]) return null
-  var latestDate = parseNasdaqDate(rows[0].date)
-  var latestPrice = parseNasdaqPrice(rows[0].close)
-  if (!isNotFutureDate(latestDate) || !isFinitePositive(latestPrice)) return null
-  var previousPrice = null
-  if (rows.length > 1 && rows[1]) {
-    var previousDate = parseNasdaqDate(rows[1].date)
-    if (previousDate && previousDate < latestDate)
-      previousPrice = parseNasdaqPrice(rows[1].close)
-  }
-  return {
-    symbol: symbol,
-    price: latestPrice,
-    date: latestDate,
-    changePct: isFinitePositive(previousPrice) ? (latestPrice / previousPrice - 1) * 100 : null,
-    source: "Nasdaq"
-  }
+  var tableRows = data.data.tradesTable && data.data.tradesTable.rows
+  if (!tableRows || tableRows.length === 0 || tableRows.length > MAX_HISTORY_ROWS) return null
+  var rows = tableRows.map(function (row) {
+    return { date: parseNasdaqDate(row && row.date), price: parseNasdaqPrice(row && row.close) }
+  })
+  // A bad newest row means we would show an older price as the latest.
+  if (!isNotFutureDate(rows[0].date) || !isFinitePositive(rows[0].price)) return null
+  return buildQuote(symbol, rows, "Nasdaq")
 }
 
 function parseNasdaqDate(value) {
@@ -173,7 +324,7 @@ function parseNasdaqDate(value) {
 }
 
 function parseYahooResponse(raw, symbol) {
-  if (ETF_SYMBOLS.indexOf(symbol) === -1 || typeof raw !== "string" ||
+  if (STOCK_SYMBOLS.indexOf(symbol) === -1 || typeof raw !== "string" ||
       raw.length === 0 || raw.length > MAX_RESPONSE_CHARS) return null
   var data
   try { data = JSON.parse(raw) } catch (error) { return null }
@@ -182,30 +333,15 @@ function parseYahooResponse(raw, symbol) {
   var timestamps = result && result.timestamp
   var quotes = result && result.indicators && result.indicators.quote && result.indicators.quote[0]
   var closes = quotes && quotes.close
-  if (!timestamps || !closes || timestamps.length > 10 || closes.length !== timestamps.length) return null
-  var latest = null
-  var previous = null
+  if (!timestamps || !closes || timestamps.length > MAX_INTRADAY_POINTS ||
+      closes.length !== timestamps.length) return null
+  var rows = []
   for (var i = timestamps.length - 1; i >= 0; i--) {
-    var close = closes[i]
-    if (!isFinitePositive(close) || !isFinitePositive(timestamps[i])) continue
+    if (!isFinitePositive(timestamps[i])) continue
     var time = new Date(timestamps[i] * 1000)
-    if (!isFinite(time.getTime())) continue
-    var date = time.toISOString().slice(0, 10)
-    if (!isNotFutureDate(date)) continue
-    if (latest === null) latest = { price: close, date: date }
-    else if (date < latest.date) {
-      previous = close
-      break
-    }
+    if (isFinite(time.getTime())) rows.push({ date: time.toISOString().slice(0, 10), price: closes[i] })
   }
-  if (latest === null) return null
-  return {
-    symbol: symbol,
-    price: latest.price,
-    date: latest.date,
-    changePct: isFinitePositive(previous) ? (latest.price / previous - 1) * 100 : null,
-    source: "Yahoo Finance"
-  }
+  return buildQuote(symbol, rows, "Yahoo Finance")
 }
 
 function ageInCalendarDays(date, now) {
@@ -225,8 +361,21 @@ function quoteStatus(date, now) {
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     CURRENCIES: CURRENCIES,
-    ETF_SYMBOLS: ETF_SYMBOLS,
-    ETF_PROVIDERS: ETF_PROVIDERS,
+    STOCK_CATALOG: STOCK_CATALOG,
+    DEFAULT_WATCHLIST: DEFAULT_WATCHLIST,
+    MAX_WATCHED: MAX_WATCHED,
+    sanitizeWatchlist: sanitizeWatchlist,
+    toggleWatched: toggleWatched,
+    stockProviders: stockProviders,
+    stockCurrency: stockCurrency,
+    stockLabel: stockLabel,
+    curlCommand: curlCommand,
+    currencyHistoryUrl: currencyHistoryUrl,
+    intradayUrl: intradayUrl,
+    parseCurrencyHistory: parseCurrencyHistory,
+    parseIntradayResponse: parseIntradayResponse,
+    STOCK_SYMBOLS: STOCK_SYMBOLS,
+    STOCK_PROVIDERS: STOCK_PROVIDERS,
     CURRENCY_PROVIDERS: CURRENCY_PROVIDERS,
     MAX_RESPONSE_CHARS: MAX_RESPONSE_CHARS,
     isDate: isDate,
