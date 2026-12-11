@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "42matt.market",
+  "name": "Market",
+  "version": "0.1.0",
+  "author": "42matt",
+  "description": "A quick view of ETF closes and PLN exchange rates",
+  "kinds": ["bar-widget"],
+  "entryPoints": {
+    "barWidget": "src/BarWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Market",
+    "description": "ETF closes and PLN exchange rates",
+    "category": "Info",
+    "allowMultiple": false
+  }
+}
