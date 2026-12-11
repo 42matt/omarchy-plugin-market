@@ -1,7 +1,6 @@
 import QtQuick
 import qs.Commons
 import qs.Commons as Commons
-import qs.Ui
 import "MarketData.js" as MarketData
 
 // Contents of the dropdown. All data and actions live on `market` (the bar widget).
@@ -40,6 +39,18 @@ Column {
 
   spacing: Style.space(10)
 
+  // Opening the popup or switching tabs always shows the data, not the edit list.
+  function showData() {
+    editingList = false
+    scroller.contentY = 0
+  }
+
+  Connections {
+    target: panel.market
+    function onPopupOpenChanged() { if (panel.market.popupOpen) panel.showData() }
+    function onSelectedTabChanged() { panel.showData() }
+  }
+
   Item {
     id: header
     width: parent.width
@@ -54,20 +65,15 @@ Column {
       Repeater {
         model: [panel.strings.t("tabs.stocks"), panel.strings.t("tabs.currencies"),
                 panel.strings.t("tabs.commodities")]
-        delegate: Label {
+        delegate: LinkLabel {
           required property int index
           required property string modelData
           text: modelData
           color: panel.market.selectedTab === index ? Commons.Color.accent : panel.muted
           font.bold: panel.market.selectedTab === index
-          MouseArea {
-            anchors.fill: parent
-            cursorShape: Qt.PointingHandCursor
-            onClicked: {
-              panel.market.selectedTab = index
-              scroller.contentY = 0
-            }
-          }
+          // The open tab is not a link to itself.
+          active: panel.market.selectedTab !== index
+          onClicked: panel.market.selectedTab = index
         }
       }
     }
@@ -79,12 +85,15 @@ Column {
       anchors.verticalCenter: parent.verticalCenter
       spacing: Style.space(4)
 
-      Label {
+      LinkLabel {
         anchors.verticalCenter: parent.verticalCenter
         text: panel.strings.t("graph.daily")
-        color: panel.market.intraday ? panel.foreground : panel.muted
+        color: panel.muted
+        highlighted: dailySwitch.containsMouse
+        onClicked: panel.market.toggleIntraday()
       }
-      ToggleSwitch {
+      Switch {
+        id: dailySwitch
         anchors.verticalCenter: parent.verticalCenter
         foreground: panel.foreground
         checked: panel.market.intraday
@@ -217,26 +226,77 @@ Column {
         spacing: Style.space(7)
         visible: panel.showsCurrencies
 
+        Label {
+          text: panel.strings.t("currency.main")
+          color: panel.foreground
+          font.bold: true
+        }
+        CurrencyButtons {
+          width: parent.width
+          selected: panel.market.baseCurrency
+          foreground: panel.foreground
+          onPicked: function (code) { panel.market.setBaseCurrency(code) }
+        }
+
+        Rectangle {
+          width: parent.width
+          height: 1
+          color: panel.foreground
+          opacity: 0.2
+        }
+
+        Label {
+          text: panel.strings.t(panel.market.intraday ? "comparison.titleDay" : "comparison.titleMonth")
+            .arg(panel.market.baseCurrency)
+          color: panel.foreground
+          font.bold: true
+        }
+        ComparisonChart {
+          width: parent.width
+          changes: panel.market.comparison
+          foreground: panel.foreground
+          formatNumber: panel.market.formatted
+          onPicked: function (code) { panel.market.setBaseCurrency(code) }
+        }
+        Label {
+          text: panel.market.comparison.length > 0
+            ? panel.strings.t("comparison.note").arg(panel.market.baseCurrency)
+            : panel.strings.t("data.loading")
+          color: panel.muted
+          wrapMode: Text.Wrap
+          width: parent.width
+          font.pixelSize: Style.font.caption
+        }
+
+        Rectangle {
+          width: parent.width
+          height: 1
+          color: panel.foreground
+          opacity: 0.2
+        }
+
         ReorderColumn {
           id: currencyList
           width: parent.width
-          count: panel.market.orderedCurrencyQuotes.length
+          count: panel.market.pairCurrencies.length
           onMoved: function (from, to) { panel.market.moveCurrency(from, to) }
 
           Repeater {
-            model: panel.market.orderedCurrencyQuotes
+            model: panel.market.pairCurrencies
 
             delegate: Draggable {
               id: currencyRow
-              required property var modelData
+              required property string modelData
               required property int index
-              readonly property var day: panel.market.intradaySeries[modelData.code]
-              readonly property var points: panel.market.intraday
-                ? (day ? day.points : [])
-                : panel.market.currencyHistory[modelData.code] || []
+              readonly property string base: panel.market.baseCurrency
+              readonly property real rate: panel.market.ratesPerPln[modelData] / panel.market.ratesPerPln[base]
+              readonly property string date: panel.market.currencyQuotes[0].date
+              readonly property var day: panel.market.intraday
+                ? MarketData.crossIntraday(panel.market.intradaySeries, base, modelData) : null
+              readonly property var month: MarketData.crossHistory(panel.market.currencyHistory, base, modelData)
+              readonly property var points: panel.market.intraday ? (day ? day.points : []) : month.points
               readonly property var labels: panel.market.intraday
-                ? panel.timeLabels(day ? day.times : [])
-                : panel.market.currencyHistory.dates || []
+                ? panel.timeLabels(day ? day.times : []) : month.dates
 
               width: currencyList.width
               list: currencyList
@@ -245,14 +305,14 @@ Column {
               QuoteRow {
                 width: parent.width
                 foreground: panel.foreground
-                title: "PLN/" + currencyRow.modelData.code
-                subtitle: panel.market.ageLabel(currencyRow.modelData.date)
-                stale: MarketData.quoteStatus(currencyRow.modelData.date, new Date()).stale
-                value: panel.market.formatted(currencyRow.modelData.value, 4)
+                title: currencyRow.base + "/" + currencyRow.modelData
+                subtitle: panel.market.ageLabel(currencyRow.date)
+                stale: MarketData.quoteStatus(currencyRow.date, new Date()).stale
+                value: panel.market.formatted(currencyRow.rate, MarketData.rateDecimals(currencyRow.rate))
                 change: panel.changeLabel(currencyRow.points)
                 points: currencyRow.points
                 labels: currencyRow.labels
-                decimals: 4
+                decimals: MarketData.rateDecimals(currencyRow.rate)
                 hoverable: !currencyRow.dragged
               }
             }
@@ -305,32 +365,25 @@ Column {
     width: parent.width
     height: refresh.implicitHeight
 
-    Label {
+    LinkLabel {
       id: refresh
       anchors.left: parent.left
+      visible: !panel.editingList
       text: "󰑐 " + (panel.market.loading ? panel.strings.t("panel.updating") : panel.strings.t("panel.refresh"))
       color: Commons.Color.accent
-      MouseArea {
-        anchors.fill: parent
-        enabled: !panel.market.loading
-        cursorShape: Qt.PointingHandCursor
-        onClicked: panel.market.refresh()
-      }
+      active: !panel.market.loading
+      onClicked: panel.market.refresh()
     }
 
     // Only the stock list can be edited.
-    Label {
+    LinkLabel {
       anchors.right: parent.right
       visible: !panel.showsCurrencies
       text: panel.editingList ? panel.strings.t("picker.done") : "󰒓 " + panel.strings.t("picker.edit")
       color: Commons.Color.accent
-      MouseArea {
-        anchors.fill: parent
-        cursorShape: Qt.PointingHandCursor
-        onClicked: {
-          panel.editingList = !panel.editingList
-          scroller.contentY = 0
-        }
+      onClicked: {
+        panel.editingList = !panel.editingList
+        scroller.contentY = 0
       }
     }
   }

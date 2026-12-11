@@ -19,14 +19,23 @@ describe("moveItem", () => {
 
 describe("sanitizeCurrencyOrder", () => {
   test("uses the standard order when nothing is saved", () => {
-    assert.deepEqual(MarketData.sanitizeCurrencyOrder(undefined), ["EUR", "USD", "GBP", "CHF", "JPY", "CNY"])
+    assert.deepEqual(MarketData.sanitizeCurrencyOrder(undefined), ["PLN", "EUR", "USD", "GBP", "CHF", "JPY", "CNY"])
   })
 
   test("keeps the saved order and adds the currencies it misses", () => {
-    assert.deepEqual(MarketData.sanitizeCurrencyOrder(["JPY", "USD"]), ["JPY", "USD", "EUR", "GBP", "CHF", "CNY"])
+    assert.deepEqual(MarketData.sanitizeCurrencyOrder(["JPY", "USD"]), ["JPY", "USD", "PLN", "EUR", "GBP", "CHF", "CNY"])
   })
 
   test("drops unknown codes and duplicates", () => {
-    assert.deepEqual(MarketData.sanitizeCurrencyOrder(["CNY", "XXX", "CNY"])[1], "EUR")
+    assert.deepEqual(MarketData.sanitizeCurrencyOrder(["CNY", "XXX", "CNY"])[1], "PLN")
+  })
+})
+
+describe("moveCurrency", () => {
+  test("moves a pair by its position on screen, which skips the main currency", () => {
+    const order = ["PLN", "EUR", "USD", "GBP"]
+
+    // With EUR as the main currency the screen shows PLN, USD, GBP.
+    assert.deepEqual(MarketData.moveCurrency(order, "EUR", 2, 0), ["GBP", "PLN", "EUR", "USD"])
   })
 })

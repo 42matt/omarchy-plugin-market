@@ -44,9 +44,23 @@ BarWidget {
   readonly property var allSymbols: watchlist.concat(commodityList)
   readonly property bool intraday: setting("intraday", false) === true
   readonly property var currencyOrder: MarketData.sanitizeCurrencyOrder(setting("currencyOrder", null))
-  readonly property var orderedCurrencyQuotes: currencyOrder
-    .map(function (code) { return currencyQuotes.find(function (quote) { return quote.code === code }) })
-    .filter(function (quote) { return !!quote })
+  // The currency everything else is compared against.
+  readonly property string baseCurrency: MarketData.sanitizeBaseCurrency(setting("baseCurrency", "PLN"))
+  readonly property var pairCurrencies: currencyQuotes.length === 0 ? []
+    : currencyOrder.filter(function (code) { return code !== baseCurrency })
+  // Today's rates per 1 PLN, by code.
+  readonly property var ratesPerPln: currencyQuotes.reduce(function (rates, quote) {
+    rates[quote.code] = quote.value
+    return rates
+  }, { PLN: 1 })
+  readonly property var comparison: {
+    var perPln = {}
+    MarketData.CURRENCIES.forEach(function (currency) {
+      var day = intradaySeries[currency.code]
+      perPln[currency.code] = intraday ? (day ? day.points : null) : currencyHistory[currency.code]
+    })
+    return MarketData.compareCurrencies(perPln, baseCurrency)
+  }
   // Sorted, so that reordering the list does not download everything again.
   readonly property string watchlistKey: allSymbols.slice().sort().join(",")
 
@@ -98,7 +112,11 @@ BarWidget {
   }
 
   function moveCurrency(from, to) {
-    saveSetting("currencyOrder", MarketData.moveItem(currencyOrder, from, to))
+    saveSetting("currencyOrder", MarketData.moveCurrency(currencyOrder, baseCurrency, from, to))
+  }
+
+  function setBaseCurrency(code) {
+    saveSetting("baseCurrency", code)
   }
 
   function toggleIntraday() {

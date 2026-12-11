@@ -122,9 +122,16 @@ function toggleWatched(list, symbol, group) {
   return result
 }
 
+// Every currency that can be compared. Downloaded rates are per 1 PLN.
+var CURRENCY_CODES = ["PLN"].concat(CURRENCIES.map(function (currency) { return currency.code }))
+
+function sanitizeBaseCurrency(code) {
+  return CURRENCY_CODES.indexOf(code) !== -1 ? code : "PLN"
+}
+
 // The saved order, followed by any currency it does not mention.
 function sanitizeCurrencyOrder(list) {
-  var codes = CURRENCIES.map(function (currency) { return currency.code })
+  var codes = CURRENCY_CODES
   var result = []
   if (list && typeof list.length === "number" && typeof list !== "string") {
     for (var i = 0; i < list.length; i++)
@@ -139,6 +146,75 @@ function moveItem(list, from, to) {
   if (from >= 0 && from < result.length && to >= 0 && to < result.length)
     result.splice(to, 0, result.splice(from, 1)[0])
   return result
+}
+
+// Reorders the pairs on screen, which are the full order without the main currency.
+function moveCurrency(order, base, from, to) {
+  var shown = order.filter(function (code) { return code !== base })
+  return moveItem(order, order.indexOf(shown[from]), order.indexOf(shown[to]))
+}
+
+// How much of `quote` one `base` buys over the month, from per-PLN history.
+function crossHistory(history, base, quote) {
+  var dates = history && history.dates
+  if (!dates) return { points: [], dates: [] }
+  var points = dates.map(function (date, i) {
+    return (quote === "PLN" ? 1 : history[quote][i]) / (base === "PLN" ? 1 : history[base][i])
+  })
+  return { points: points, dates: dates }
+}
+
+// The same for the latest day. `series` holds each currency's { points, times } per PLN.
+// The two sides may have different times, so each keeps its last price until its next one.
+function crossIntraday(series, base, quote) {
+  var from = base === "PLN" ? null : series[base]
+  var to = quote === "PLN" ? null : series[quote]
+  if ((base !== "PLN" && !from) || (quote !== "PLN" && !to)) return null
+  if (!from) return to
+  if (!to) return { points: from.points.map(function (price) { return 1 / price }), times: from.times }
+  var fromAt = {}
+  var toAt = {}
+  from.times.forEach(function (time, i) { if (time !== null) fromAt[time] = from.points[i] })
+  to.times.forEach(function (time, i) { if (time !== null) toAt[time] = to.points[i] })
+  var all = Object.keys(Object.assign({}, fromAt, toAt)).map(Number).sort(function (a, b) { return a - b })
+  var fromPrice = from.points[0]
+  var toPrice = to.points[0]
+  var points = []
+  var times = []
+  // The previous close, which has no time.
+  if (from.times[0] === null && to.times[0] === null) {
+    points.push(toPrice / fromPrice)
+    times.push(null)
+  }
+  all.forEach(function (time) {
+    if (fromAt[time] !== undefined) fromPrice = fromAt[time]
+    if (toAt[time] !== undefined) toPrice = toAt[time]
+    points.push(toPrice / fromPrice)
+    times.push(time)
+  })
+  return { points: points, times: times }
+}
+
+// How the main currency changed against each of the others, in percent, best first.
+// `perPln` holds each currency's graph points per 1 PLN. Empty until all are there.
+function compareCurrencies(perPln, base) {
+  var growth = {}
+  for (var i = 0; i < CURRENCY_CODES.length; i++) {
+    var code = CURRENCY_CODES[i]
+    var points = code === "PLN" ? [1, 1] : perPln[code]
+    if (!points || points.length < 2) return []
+    growth[code] = points[points.length - 1] / points[0]
+  }
+  return CURRENCY_CODES.filter(function (code) { return code !== base }).map(function (code) {
+    // The main currency gained if it now buys more of the other one.
+    return { code: code, change: (growth[code] / growth[base] - 1) * 100 }
+  }).sort(function (a, b) { return b.change - a.change })
+}
+
+// Enough decimals to show movement in both large and tiny exchange rates.
+function rateDecimals(value) {
+  if (value >= 100) return 2
+  return value >= 0.1 ? 4 : 6
 }
 
 // How much a graph rose or fell from its first point to its last, in percent.
@@ -432,6 +508,13 @@ if (typeof module !== "undefined" && module.exports) {
     symbolGroup: symbolGroup,
     DEFAULT_COMMODITIES: DEFAULT_COMMODITIES,
     sanitizeCurrencyOrder: sanitizeCurrencyOrder,
+    CURRENCY_CODES: CURRENCY_CODES,
+    sanitizeBaseCurrency: sanitizeBaseCurrency,
+    moveCurrency: moveCurrency,
+    crossHistory: crossHistory,
+    crossIntraday: crossIntraday,
+    compareCurrencies: compareCurrencies,
+    rateDecimals: rateDecimals,
     moveItem: moveItem,
     percentChange: percentChange,
     stockProviders: stockProviders,

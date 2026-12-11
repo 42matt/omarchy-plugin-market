@@ -5,7 +5,7 @@ Market is a small Omarchy bar plugin for a quick look at markets without opening
 ## Features
 
 - **Market tab:** up to ten indexes or ETFs that you pick. It starts with the S&P 500, FTSE 100, DAX, WIG20 and SPDR MSCI World (SWRD.AS). Press **Edit** and click a star to add or remove one.
-- **Currencies tab:** the value of one Polish zloty in euros, US dollars, British pounds, Swiss francs, Japanese yen and Chinese yuan.
+- **Currencies tab:** compares the Polish zloty, euro, US dollar, British pound, Swiss franc, Japanese yen and Chinese yuan. Choose your main currency at the top. A bar chart shows at a glance which of the others it gained or lost against, and graphs below show what one unit of it buys of each.
 - **Commodities tab:** gold, silver, Brent oil and natural gas to start with. Press **Edit** to choose up to ten, including WTI oil, platinum, copper, wheat, corn, coffee, sugar and cocoa. Prices are for the nearest futures contract.
 - **Graphs:** each item shows the last month and its percentage change. The **Daily** switch changes every graph to the latest trading day. Hover over a graph to see the price at that date or time, and how much it had changed since the start of the graph.
 - **Your order:** drag rows up or down to rearrange them.

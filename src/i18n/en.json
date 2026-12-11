@@ -32,5 +32,9 @@
   "picker.index": "Indexes",
   "picker.etf": "ETFs",
   "picker.commodity": "Commodities",
-  "graph.previousClose": "Previous close"
+  "graph.previousClose": "Previous close",
+  "currency.main": "Main currency",
+  "comparison.titleDay": "%1 against others · 1D",
+  "comparison.titleMonth": "%1 against others · 1M",
+  "comparison.note": "Green: %1 gained against that currency. Red: it lost."
 }
