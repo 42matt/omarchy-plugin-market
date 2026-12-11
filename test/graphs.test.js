@@ -6,6 +6,16 @@ const { daysAgo } = require("./helpers.js")
 
 const RATES = { EUR: 0.22, USD: 0.24, GBP: 0.18, CHF: 0.2, JPY: 39, CNY: 1.6 }
 
+describe("percentChange", () => {
+  test("compares the last point with the first", () => {
+    assert.ok(Math.abs(MarketData.percentChange([100, 150, 90]) - -10) < 0.001)
+  })
+
+  test("is unknown with fewer than two points", () => {
+    assert.equal(MarketData.percentChange([100]), null)
+  })
+})
+
 describe("parseCurrencyHistory", () => {
   const response = (rates) => JSON.stringify({ base: "PLN", rates })
 

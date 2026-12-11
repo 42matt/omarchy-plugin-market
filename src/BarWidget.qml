@@ -40,7 +40,12 @@ BarWidget {
   // Saved in this widget's entry in shell.json.
   readonly property var watchlist: MarketData.sanitizeWatchlist(setting("watchlist", null))
   readonly property bool intraday: setting("intraday", false) === true
-  readonly property string watchlistKey: watchlist.join(",")
+  readonly property var currencyOrder: MarketData.sanitizeCurrencyOrder(setting("currencyOrder", null))
+  readonly property var orderedCurrencyQuotes: currencyOrder
+    .map(function (code) { return currencyQuotes.find(function (quote) { return quote.code === code }) })
+    .filter(function (quote) { return !!quote })
+  // Sorted, so that reordering the list does not download everything again.
+  readonly property string watchlistKey: watchlist.slice().sort().join(",")
 
   onWatchlistKeyChanged: {
     if (!popupOpen) return
@@ -73,6 +78,14 @@ BarWidget {
 
   function toggleWatched(symbol) {
     saveSetting("watchlist", MarketData.toggleWatched(watchlist, symbol))
+  }
+
+  function moveStock(from, to) {
+    saveSetting("watchlist", MarketData.moveItem(watchlist, from, to))
+  }
+
+  function moveCurrency(from, to) {
+    saveSetting("currencyOrder", MarketData.moveItem(currencyOrder, from, to))
   }
 
   function toggleIntraday() {
@@ -316,18 +329,12 @@ BarWidget {
     contentWidth: popup.fittedContentWidth(Style.space(380))
     contentHeight: popup.fittedContentHeight(content.implicitHeight)
 
-    Flickable {
-      anchors.fill: parent
-      contentHeight: content.implicitHeight
-      boundsBehavior: Flickable.StopAtBounds
-      clip: true
-
-      MarketPanel {
-        id: content
-        width: parent.width
-        market: root
-        strings: root.translations
-      }
+    MarketPanel {
+      id: content
+      width: parent.width
+      maxHeight: popup.availableCardHeight - popup.verticalContentInset
+      market: root
+      strings: root.translations
     }
   }
 }

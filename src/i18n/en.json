@@ -17,9 +17,9 @@
   "data.loading": "Loading…",
   "data.unavailable": "Unavailable",
   "graph.daily": "Daily",
-  "graph.monthNote": "Graphs show the last month of daily values. Red dates are from a previous calendar day.",
-  "graph.dailyNote": "Graphs show the latest trading day in 15-minute steps, from Yahoo Finance.",
-  "picker.edit": "☆ Edit list",
+  "graph.monthNote": "Graphs and % show the last month. Drag rows to reorder. Red dates are from a previous calendar day.",
+  "graph.dailyNote": "Graphs and % show the latest trading day, from Yahoo Finance. Drag rows to reorder.",
+  "picker.edit": "Edit",
   "picker.done": "Done",
   "picker.count": "%1 of %2 starred",
   "picker.full": "%1 of %2 starred · unstar one to add another",
@@ -27,5 +27,7 @@
   "tabs.stocks": "Stocks",
   "errors.noStockData": "No provider returned valid data for %1",
   "picker.indexes": "Indexes",
-  "picker.etfs": "ETFs"
+  "picker.etfs": "ETFs",
+  "graph.changeMonth": "%1 · 1M",
+  "graph.changeDay": "%1 · 1D"
 }

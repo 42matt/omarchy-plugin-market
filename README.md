@@ -2,12 +2,12 @@
 
 Market is a small Omarchy bar plugin for a quick look at markets without opening a separate app. Its dropdown has two tabs:
 
-- **Stocks:** up to five indexes or ETFs that you pick. It starts with the S&P 500, FTSE 100, DAX, WIG20 and SPDR MSCI World (SWRD.AS). Press **Edit list** and click a star to add or remove one.
+- **Stocks:** up to ten indexes or ETFs that you pick. It starts with the S&P 500, FTSE 100, DAX, WIG20 and SPDR MSCI World (SWRD.AS). Press **Edit** and click a star to add or remove one.
 - **PLN / currencies:** the value of one Polish zloty against major world currencies, including the Japanese yen and Chinese yuan.
 
-Each item has a graph of the last month. The **Daily** switch changes every graph to the latest trading day. Your list and the switch are saved in `~/.config/omarchy/shell.json`.
+Each item has a graph of the last month with its percentage change. The **Daily** switch changes every graph to the latest trading day. Drag rows up or down to reorder them. Your list, the order and the switch are saved in `~/.config/omarchy/shell.json`.
 
-Each item shows the date of the data. A date from an earlier day is highlighted red, so a last close from Friday is not mistaken for a live Saturday price. Stocks also show their change from the previous close. Data updates when the dropdown opens, or when you press **Refresh**.
+Each item shows the date of the data. A date from an earlier day is highlighted red, so a last close from Friday is not mistaken for a live Saturday price. Data updates when the dropdown opens, or when you press **Refresh**.
 
 After trying it, share what worked and what you would like changed through the repository's GitHub feedback channel.
 

@@ -44,7 +44,7 @@ var STOCK_CATALOG = [
 ]
 var STOCK_SYMBOLS = STOCK_CATALOG.map(function (stock) { return stock.symbol })
 var DEFAULT_WATCHLIST = ["^GSPC", "^FTSE", "^GDAXI", "WIG20.WA", "SWRD.AS"]
-var MAX_WATCHED = 5
+var MAX_WATCHED = 10
 var HISTORY_DAYS = 31
 var MAX_HISTORY_ROWS = 40
 var MAX_INTRADAY_POINTS = 200 // also the limit for history built from shorter bars
@@ -95,6 +95,31 @@ function toggleWatched(list, symbol) {
   if (index !== -1) result.splice(index, 1)
   else if (STOCK_SYMBOLS.indexOf(symbol) !== -1 && result.length < MAX_WATCHED) result.push(symbol)
   return result
+}
+
+// The saved order, followed by any currency it does not mention.
+function sanitizeCurrencyOrder(list) {
+  var codes = CURRENCIES.map(function (currency) { return currency.code })
+  var result = []
+  if (list && typeof list.length === "number" && typeof list !== "string") {
+    for (var i = 0; i < list.length; i++)
+      if (codes.indexOf(list[i]) !== -1 && result.indexOf(list[i]) === -1) result.push(list[i])
+  }
+  return result.concat(codes.filter(function (code) { return result.indexOf(code) === -1 }))
+}
+
+// Returns a copy of the list with one item moved to another position.
+function moveItem(list, from, to) {
+  var result = list.slice()
+  if (from >= 0 && from < result.length && to >= 0 && to < result.length)
+    result.splice(to, 0, result.splice(from, 1)[0])
+  return result
+}
+
+// How much a graph rose or fell from its first point to its last, in percent.
+function percentChange(points) {
+  if (!points || points.length < 2) return null
+  return (points[points.length - 1] / points[0] - 1) * 100
 }
 
 function findStock(symbol) {
@@ -366,6 +391,9 @@ if (typeof module !== "undefined" && module.exports) {
     MAX_WATCHED: MAX_WATCHED,
     sanitizeWatchlist: sanitizeWatchlist,
     toggleWatched: toggleWatched,
+    sanitizeCurrencyOrder: sanitizeCurrencyOrder,
+    moveItem: moveItem,
+    percentChange: percentChange,
     stockProviders: stockProviders,
     stockCurrency: stockCurrency,
     stockLabel: stockLabel,

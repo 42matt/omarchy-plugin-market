@@ -1,9 +1,9 @@
-// The user's starred stocks: known symbols only, at most five.
+// The user's starred stocks: known symbols only, at most ten.
 const { describe, test } = require("node:test")
 const assert = require("node:assert/strict")
 const MarketData = require("../src/MarketData.js")
 
-const FIVE = ["SPY", "QQQ", "VT", "VOO", "VTI"]
+const TEN = ["SPY", "QQQ", "VT", "VOO", "VTI", "DIA", "IWM", "VEA", "VWO", "VGK"]
 
 describe("sanitizeWatchlist", () => {
   test("uses the default list when nothing is saved", () => {
@@ -18,8 +18,8 @@ describe("sanitizeWatchlist", () => {
     assert.deepEqual(MarketData.sanitizeWatchlist(["SPY", "EVIL;rm", "SPY", "VT"]), ["SPY", "VT"])
   })
 
-  test("keeps at most five symbols", () => {
-    assert.deepEqual(MarketData.sanitizeWatchlist([...FIVE, "GLD"]), FIVE)
+  test("keeps at most ten symbols", () => {
+    assert.deepEqual(MarketData.sanitizeWatchlist([...TEN, "GLD"]), TEN)
   })
 })
 
@@ -63,8 +63,8 @@ describe("toggleWatched", () => {
     assert.deepEqual(MarketData.toggleWatched(["SPY", "GLD"], "SPY"), ["GLD"])
   })
 
-  test("does not add a sixth symbol", () => {
-    assert.deepEqual(MarketData.toggleWatched(FIVE, "GLD"), FIVE)
+  test("does not add an eleventh symbol", () => {
+    assert.deepEqual(MarketData.toggleWatched(TEN, "GLD"), TEN)
   })
 
   test("ignores an unknown symbol", () => {
