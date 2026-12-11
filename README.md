@@ -12,7 +12,7 @@ Market is a small Omarchy bar plugin for a quick look at markets without opening
 
 Your lists, the order and the Daily switch are saved in `~/.config/omarchy/shell.json`.
 
-Data updates when you open the dropdown or press **Refresh**. A date from an earlier day is shown in red, so Friday's closing price is not mistaken for a live Saturday price.
+Data updates when you open the dropdown, but only what is out of date: prices are reused for 5 minutes and exchange rates for an hour. **Refresh** downloads everything again, at most once every 30 seconds. If a source reports too many requests, it is left alone for 15 minutes. A date from an earlier day is shown in red, so Friday's closing price is not mistaken for a live Saturday price.
 
 ## Install
 

@@ -34,6 +34,17 @@ BarWidget {
   property string activeStockSymbol: ""
   property string activeStockProvider: ""
   property string activeStockUrl: ""
+  // When each piece of data arrived, and which hosts are paused until when.
+  property var fetchedAt: ({})
+  property var blockedUntil: ({})
+  // The current time, kept up to date while the popup is open.
+  property double now: Date.now()
+  property double lastForcedRefresh: 0
+  readonly property bool canRefresh: !loading && now - lastForcedRefresh >= MarketData.REFRESH_COOLDOWN_MS
+  // Minutes until the last paused source may be asked again; 0 if none is paused.
+  readonly property int blockedMinutes: Object.keys(blockedUntil).reduce(function (most, host) {
+    return Math.max(most, Math.ceil((blockedUntil[host] - now) / 60000))
+  }, 0)
   readonly property color contentForeground: root.bar ? root.bar.foreground : Commons.Color.popups.text
   readonly property bool loading: currencyLoading || stockLoading || fetcher.busy
 
@@ -70,17 +81,57 @@ BarWidget {
     fetchGraphs()
   }
 
+  Timer {
+    interval: 5000
+    running: root.popupOpen
+    repeat: true
+    onTriggered: root.now = Date.now()
+  }
+
   function close() { popupOpen = false }
 
   function openPanel() {
     popupOpen = true
+    now = Date.now()
     refresh()
   }
 
-  function refresh() {
-    fetchCurrencies()
-    startStockRefresh()
-    fetchGraphs()
+  // Downloads only what is out of date, or everything when `force` is true.
+  function refresh(force) {
+    fetchCurrencies(force)
+    startStockRefresh(force)
+    fetchGraphs(force)
+  }
+
+  // The Refresh button.
+  function forceRefresh() {
+    now = Date.now()
+    if (!canRefresh) return
+    lastForcedRefresh = now
+    refresh(true)
+  }
+
+  function isFresh(key, ttl) {
+    return MarketData.isFresh(fetchedAt[key], ttl, Date.now())
+  }
+
+  function markFetched(key) {
+    var next = Object.assign({}, fetchedAt)
+    next[key] = Date.now()
+    fetchedAt = next
+    now = Date.now()
+  }
+
+  function isBlocked(url) {
+    return (blockedUntil[MarketData.urlHost(url)] || 0) > Date.now()
+  }
+
+  function noteRateLimit(url, errorText) {
+    if (!MarketData.isRateLimited(errorText)) return
+    var next = Object.assign({}, blockedUntil)
+    next[MarketData.urlHost(url)] = Date.now() + MarketData.BLOCK_MS
+    now = Date.now()
+    blockedUntil = next
   }
 
   function saveSetting(name, value) {
@@ -125,21 +176,30 @@ BarWidget {
   }
 
   // Price history arrives with the prices, so only the rest is fetched here.
-  function fetchGraphs() {
+  function fetchGraphs(force) {
     if (!intraday) {
-      fetcher.request("history", MarketData.currencyHistoryUrl())
+      var url = MarketData.currencyHistoryUrl()
+      if ((force || !isFresh("history", MarketData.RATE_TTL_MS)) && !isBlocked(url))
+        fetcher.request("history", url)
       return
     }
     var ids = allSymbols.concat(MarketData.CURRENCIES.map(function (currency) { return currency.code }))
-    for (var i = 0; i < ids.length; i++)
-      fetcher.request("day:" + ids[i], MarketData.intradayUrl(ids[i]))
+    for (var i = 0; i < ids.length; i++) {
+      var key = "day:" + ids[i]
+      var dayUrl = MarketData.intradayUrl(ids[i])
+      if ((force || !isFresh(key, MarketData.PRICE_TTL_MS)) && !isBlocked(dayUrl))
+        fetcher.request(key, dayUrl)
+    }
   }
 
   // A failed download keeps the graph already shown.
-  function finishGraphRequest(key, raw) {
+  function finishGraphRequest(key, raw, errorText, url) {
+    noteRateLimit(url, errorText)
     if (key === "history") {
       var history = MarketData.parseCurrencyHistory(raw)
-      if (history) currencyHistory = history
+      if (!history) return
+      currencyHistory = history
+      markFetched(key)
       return
     }
     var id = key.slice("day:".length)
@@ -148,6 +208,7 @@ BarWidget {
     var next = Object.assign({}, intradaySeries)
     next[id] = series
     intradaySeries = next
+    markFetched(key)
   }
 
   function stockQuote(symbol) {
@@ -156,8 +217,9 @@ BarWidget {
     return null
   }
 
-  function fetchCurrencies() {
+  function fetchCurrencies(force) {
     if (currencyLoading) return
+    if (!force && isFresh("rates", MarketData.RATE_TTL_MS)) return
     currencyLoading = true
     currencyProviderIndex = 0
     currencyError = ""
@@ -172,7 +234,7 @@ BarWidget {
     }
     var provider = MarketData.CURRENCY_PROVIDERS[currencyProviderIndex]
     var url = MarketData.currencyUrl(provider)
-    if (!MarketData.isAllowedCurrencyUrl(url, provider)) {
+    if (!MarketData.isAllowedCurrencyUrl(url, provider) || isBlocked(url)) {
       currencyProviderIndex++
       launchCurrencyProvider()
       return
@@ -181,7 +243,7 @@ BarWidget {
     currencyProcess.running = true
   }
 
-  function finishCurrencyRequest(raw) {
+  function finishCurrencyRequest(raw, errorText) {
     var provider = MarketData.CURRENCY_PROVIDERS[currencyProviderIndex]
     var url = MarketData.currencyUrl(provider)
     if (!MarketData.isAllowedCurrencyUrl(url, provider)) {
@@ -189,9 +251,11 @@ BarWidget {
       launchCurrencyProvider()
       return
     }
+    noteRateLimit(url, errorText)
     var parsed = MarketData.parseCurrencyResponse(raw, provider)
     if (parsed) {
       currencyQuotes = parsed
+      markFetched("rates")
       currencyError = ""
       currencyLoading = false
       return
@@ -205,13 +269,17 @@ BarWidget {
     }
   }
 
-  function startStockRefresh() {
+  function startStockRefresh(force) {
     // Restarting mid-request would mix up the answers, so run again afterwards.
     if (stockLoading) {
       stockRefreshPending = true
       return
     }
-    fetchSymbols = allSymbols.slice()
+    var wanted = allSymbols.filter(function (symbol) {
+      return force || !isFresh("quote:" + symbol, MarketData.PRICE_TTL_MS)
+    })
+    if (wanted.length === 0) return
+    fetchSymbols = wanted
     pendingStockQuotes = []
     failedStockProviders = []
     stockError = ""
@@ -254,11 +322,16 @@ BarWidget {
       fetchNextStock()
       return
     }
+    if (isBlocked(activeStockUrl)) {
+      stockProviderIndex++
+      fetchNextStock()
+      return
+    }
     stockProcess.command = MarketData.curlCommand(activeStockUrl)
     stockProcess.running = true
   }
 
-  function finishStockRequest(raw) {
+  function finishStockRequest(raw, errorText) {
     if (activeStockUrl !== MarketData.requestUrl(activeStockProvider, activeStockSymbol) ||
         !MarketData.isAllowedRequestUrl(activeStockUrl, activeStockProvider, activeStockSymbol)) {
       stockError = strings.t("errors.blockedUrl")
@@ -266,12 +339,14 @@ BarWidget {
       fetchNextStock()
       return
     }
+    noteRateLimit(activeStockUrl, errorText)
     var quote = activeStockProvider === "nasdaq"
       ? MarketData.parseNasdaqResponse(raw, activeStockSymbol)
       : activeStockProvider === "stooq"
         ? MarketData.parseStooqResponse(raw, activeStockSymbol)
         : MarketData.parseYahooResponse(raw, activeStockSymbol)
     if (quote) {
+      markFetched("quote:" + activeStockSymbol)
       pendingStockQuotes = pendingStockQuotes.concat([quote])
       stockIndex++
       stockProviderIndex = 0
@@ -283,22 +358,17 @@ BarWidget {
     fetchNextStock()
   }
 
+  // Replaces the quotes just fetched and keeps all the others. A failed fetch keeps
+  // the old quote, marked as the last one known.
   function mergeStockQuotes(updated, previous) {
-    var result = []
-    for (var i = 0; i < fetchSymbols.length; i++) {
-      var symbol = fetchSymbols[i]
-      var quote = null
-      for (var j = 0; j < updated.length; j++)
-        if (updated[j].symbol === symbol && !updated[j].error) quote = updated[j]
-      if (!quote) {
-        for (var k = 0; k < previous.length; k++) {
-          if (previous[k].symbol === symbol && !previous[k].error)
-            quote = Object.assign({}, previous[k], { lastKnown: true })
-        }
-      }
-      result.push(quote || { symbol: symbol, error: true })
-    }
-    return result
+    var bySymbol = {}
+    previous.forEach(function (quote) { bySymbol[quote.symbol] = quote })
+    updated.forEach(function (quote) {
+      var old = bySymbol[quote.symbol]
+      bySymbol[quote.symbol] = quote.error && old && !old.error
+        ? Object.assign({}, old, { lastKnown: true }) : quote
+    })
+    return Object.keys(bySymbol).map(function (symbol) { return bySymbol[symbol] })
   }
 
   function formatted(value, decimals) {
@@ -330,25 +400,29 @@ BarWidget {
     }
   }
 
+  // Results are handled once curl has exited, when both its output and errors are in.
   Process {
     id: currencyProcess
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: root.finishCurrencyRequest(String(text || ""))
-    }
+    stdout: StdioCollector { id: currencyOutput; waitForEnd: true }
+    stderr: StdioCollector { id: currencyErrors; waitForEnd: true }
+    onExited: Qt.callLater(function () {
+      root.finishCurrencyRequest(String(currencyOutput.text || ""), String(currencyErrors.text || ""))
+    })
   }
 
   Process {
     id: stockProcess
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: root.finishStockRequest(String(text || ""))
-    }
+    stdout: StdioCollector { id: stockOutput; waitForEnd: true }
+    stderr: StdioCollector { id: stockErrors; waitForEnd: true }
+    onExited: Qt.callLater(function () {
+      root.finishStockRequest(String(stockOutput.text || ""), String(stockErrors.text || ""))
+    })
   }
 
   SeriesFetcher {
     id: fetcher
-    onReceived: function (key, raw) { root.finishGraphRequest(key, raw) }
+    isBlocked: root.isBlocked
+    onReceived: function (key, raw, errorText, url) { root.finishGraphRequest(key, raw, errorText, url) }
   }
 
   PopupCard {

@@ -288,6 +288,26 @@ function isAllowedCurrencyUrl(url, provider) {
   return typeof url === "string" && url !== "" && url === currencyUrl(provider)
 }
 
+// How long downloaded data is reused before asking again.
+var PRICE_TTL_MS = 5 * 60 * 1000 // prices and latest-day graphs
+var RATE_TTL_MS = 60 * 60 * 1000 // exchange rates and their history, which change about daily
+var REFRESH_COOLDOWN_MS = 30 * 1000 // shortest gap between presses of Refresh
+var BLOCK_MS = 15 * 60 * 1000 // pause after a source says we ask too often
+
+// `time` is when the data arrived, or undefined if it never did.
+function isFresh(time, ttl, now) {
+  return time !== undefined && now - time < ttl
+}
+
+// curl -f reports an HTTP error on stderr; 429 means "Too Many Requests".
+function isRateLimited(errorText) {
+  return /returned error: 429\b/.test(String(errorText))
+}
+
+function urlHost(url) {
+  return String(url).split("/")[2] || ""
+}
+
 // Every request goes through curl with the same limits.
 function curlCommand(url) {
   return [
@@ -521,6 +541,13 @@ if (typeof module !== "undefined" && module.exports) {
     stockCurrency: stockCurrency,
     stockLabel: stockLabel,
     curlCommand: curlCommand,
+    PRICE_TTL_MS: PRICE_TTL_MS,
+    RATE_TTL_MS: RATE_TTL_MS,
+    REFRESH_COOLDOWN_MS: REFRESH_COOLDOWN_MS,
+    BLOCK_MS: BLOCK_MS,
+    isFresh: isFresh,
+    isRateLimited: isRateLimited,
+    urlHost: urlHost,
     currencyHistoryUrl: currencyHistoryUrl,
     intradayUrl: intradayUrl,
     parseCurrencyHistory: parseCurrencyHistory,

@@ -39,6 +39,17 @@ Column {
 
   spacing: Style.space(10)
 
+  // How old the oldest data on this tab is, or that downloads are paused.
+  function statusText() {
+    if (market.blockedMinutes > 0) return strings.t("status.blocked").arg(market.blockedMinutes)
+    var keys = showsCurrencies ? ["rates"] : symbols.map(function (symbol) { return "quote:" + symbol })
+    var times = keys.map(function (key) { return market.fetchedAt[key] })
+      .filter(function (time) { return time !== undefined })
+    if (times.length === 0) return ""
+    var minutes = Math.floor((market.now - Math.min.apply(null, times)) / 60000)
+    return minutes < 1 ? strings.t("status.justNow") : strings.t("status.minutesAgo").arg(minutes)
+  }
+
   // Opening the popup or switching tabs always shows the data, not the edit list.
   function showData() {
     editingList = false
@@ -203,7 +214,8 @@ Column {
         }
 
         Label {
-          visible: !panel.editingList && panel.market.stockError !== ""
+          // While paused, the footer already says why nothing new arrived.
+          visible: !panel.editingList && panel.market.stockError !== "" && panel.market.blockedMinutes === 0
           text: panel.market.stockError
           color: Commons.Color.urgent
           wrapMode: Text.Wrap
@@ -325,7 +337,7 @@ Column {
           color: panel.muted
         }
         Label {
-          visible: panel.market.currencyError !== ""
+          visible: panel.market.currencyError !== "" && panel.market.blockedMinutes === 0
           text: panel.market.currencyError
           color: Commons.Color.urgent
           wrapMode: Text.Wrap
@@ -371,8 +383,18 @@ Column {
       visible: !panel.editingList
       text: "󰑐 " + (panel.market.loading ? panel.strings.t("panel.updating") : panel.strings.t("panel.refresh"))
       color: Commons.Color.accent
-      active: !panel.market.loading
-      onClicked: panel.market.refresh()
+      active: panel.market.canRefresh
+      onClicked: panel.market.forceRefresh()
+    }
+
+    Label {
+      anchors.left: refresh.right
+      anchors.leftMargin: Style.space(10)
+      anchors.baseline: refresh.baseline
+      visible: !panel.editingList
+      text: panel.statusText()
+      color: panel.market.blockedMinutes > 0 ? Commons.Color.urgent : panel.muted
+      font.pixelSize: Style.font.caption
     }
 
     // Only the stock list can be edited.

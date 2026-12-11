@@ -36,5 +36,8 @@
   "currency.main": "Main currency",
   "comparison.titleDay": "%1 against others · 1D",
   "comparison.titleMonth": "%1 against others · 1M",
-  "comparison.note": "Green: %1 gained against that currency. Red: it lost."
+  "comparison.note": "Green: %1 gained against that currency. Red: it lost.",
+  "status.justNow": "Updated just now",
+  "status.minutesAgo": "Updated %1 min ago",
+  "status.blocked": "Too many requests · paused %1 min"
 }
