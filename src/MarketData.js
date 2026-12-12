@@ -59,6 +59,10 @@ var STOCK_CATALOG = [
 var STOCK_SYMBOLS = STOCK_CATALOG.map(function (stock) { return stock.symbol })
 var DEFAULT_WATCHLIST = ["^GSPC", "^FTSE", "^GDAXI", "WIG20.WA", "SWRD.AS"]
 var DEFAULT_COMMODITIES = ["GC=F", "SI=F", "BZ=F", "NG=F"]
+// Gains and losses always use these, never the theme: some themes make accent and
+// urgent the same hue, which would turn a falling graph green.
+var UP_COLOR = "#3fb950"
+var DOWN_COLOR = "#f85149"
 var MAX_WATCHED = 10 // per list
 var HISTORY_DAYS = 31
 var MAX_HISTORY_ROWS = 40
@@ -522,6 +526,8 @@ if (typeof module !== "undefined" && module.exports) {
     CURRENCIES: CURRENCIES,
     STOCK_CATALOG: STOCK_CATALOG,
     DEFAULT_WATCHLIST: DEFAULT_WATCHLIST,
+    UP_COLOR: UP_COLOR,
+    DOWN_COLOR: DOWN_COLOR,
     MAX_WATCHED: MAX_WATCHED,
     sanitizeWatchlist: sanitizeWatchlist,
     toggleWatched: toggleWatched,

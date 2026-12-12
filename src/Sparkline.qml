@@ -61,7 +61,7 @@ Item {
       id: half
       required property int index
       readonly property bool above: index === 0
-      readonly property color tone: above ? Commons.Color.accent : Commons.Color.urgent
+      readonly property color tone: above ? MarketData.UP_COLOR : MarketData.DOWN_COLOR
 
       y: above ? 0 : root.startY
       width: root.width
@@ -158,7 +158,7 @@ Item {
 
       Label {
         text: (root.hoveredChange >= 0 ? "+" : "") + Commons.I18n.formatNumber(root.hoveredChange, 2) + "%"
-        color: root.hoveredChange >= 0 ? Commons.Color.accent : Commons.Color.urgent
+        color: root.hoveredChange >= 0 ? MarketData.UP_COLOR : MarketData.DOWN_COLOR
         font.bold: true
       }
       Label {

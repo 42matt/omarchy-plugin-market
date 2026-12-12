@@ -1,6 +1,7 @@
 import QtQuick
 import qs.Commons
 import qs.Commons as Commons
+import "MarketData.js" as MarketData
 
 // One instrument, stacked at full width: name and date, then the graph, then
 // the price and change, closed by a divider.
@@ -70,7 +71,7 @@ Column {
       anchors.baseline: price.baseline
       visible: root.change !== ""
       text: root.change
-      color: root.change.charAt(0) === "+" ? Commons.Color.accent : Commons.Color.urgent
+      color: root.change.charAt(0) === "+" ? MarketData.UP_COLOR : MarketData.DOWN_COLOR
     }
   }
 

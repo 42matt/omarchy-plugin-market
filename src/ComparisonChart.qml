@@ -1,6 +1,7 @@
 import QtQuick
 import qs.Commons
 import qs.Commons as Commons
+import "MarketData.js" as MarketData
 
 // How the main currency did against each of the others: a bar to the right if it
 // gained, to the left if it lost. Clicking a bar makes that currency the main one.
@@ -69,7 +70,7 @@ Column {
           anchors.verticalCenter: parent.verticalCenter
           width: length
           height: Style.space(10)
-          color: row.gained ? Commons.Color.accent : Commons.Color.urgent
+          color: row.gained ? MarketData.UP_COLOR : MarketData.DOWN_COLOR
         }
       }
 
@@ -81,7 +82,7 @@ Column {
         width: Style.space(64)
         horizontalAlignment: Text.AlignRight
         text: (row.gained ? "+" : "") + root.formatNumber(row.modelData.change, 2) + "%"
-        color: row.gained ? Commons.Color.accent : Commons.Color.urgent
+        color: row.gained ? MarketData.UP_COLOR : MarketData.DOWN_COLOR
       }
 
       MouseArea {
