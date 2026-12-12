@@ -17,8 +17,8 @@
   "data.loading": "Loading…",
   "data.unavailable": "Unavailable",
   "graph.daily": "Daily",
-  "graph.monthNote": "Graphs and % show the last month. Drag rows to reorder. Red dates are from a previous calendar day.",
-  "graph.dailyNote": "Graphs and % show the latest trading day, from Yahoo Finance. Drag rows to reorder.",
+  "graph.monthNote": "Graphs and % show the last month. Click a row for a large graph; press and hold, then drag, to reorder. Red dates are from a previous calendar day.",
+  "graph.dailyNote": "Graphs and % show the latest trading day, from Yahoo Finance or justETF. Click a row for a large graph; press and hold, then drag, to reorder.",
   "picker.edit": "Edit",
   "picker.done": "Done",
   "picker.count": "%1 of %2 starred",
@@ -39,5 +39,12 @@
   "comparison.note": "Green: %1 gained against that currency. Red: it lost.",
   "status.justNow": "Updated just now",
   "status.minutesAgo": "Updated %1 min ago",
-  "status.blocked": "Too many requests · paused %1 min"
+  "status.blocked": "Too many requests · paused %1 min",
+  "graph.changeYear": "%1 · 1Y",
+  "detail.back": "Back",
+  "detail.noData": "No data for this period",
+  "detail.start": "Start %1",
+  "detail.high": "High %1",
+  "detail.low": "Low %1",
+  "detail.yearNote": "1Y uses weekly prices from Yahoo Finance, or daily prices from justETF for European ETFs."
 }

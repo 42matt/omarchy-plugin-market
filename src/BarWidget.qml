@@ -19,6 +19,8 @@ BarWidget {
   // Graph data: currency history by code, and the latest day's series by symbol or currency code.
   property var currencyHistory: ({})
   property var intradaySeries: ({})
+  // A year of prices for the large graph, by symbol or pair ("PLN/EUR"); fetched when opened.
+  property var yearSeries: ({})
   // The symbols being fetched; fixed for one refresh even if the user edits the list.
   property var fetchSymbols: []
   property bool stockRefreshPending: false
@@ -186,13 +188,47 @@ BarWidget {
     var ids = allSymbols.concat(MarketData.CURRENCIES.map(function (currency) { return currency.code }))
     for (var i = 0; i < ids.length; i++) {
       var key = "day:" + ids[i]
-      var dayUrl = MarketData.intradayUrl(ids[i])
-      if ((force || !isFresh(key, MarketData.PRICE_TTL_MS)) && !isBlocked(dayUrl))
-        fetcher.request(key, dayUrl)
+      if (force || !isFresh(key, MarketData.PRICE_TTL_MS)) requestDay(ids[i], 0)
     }
   }
 
-  // A failed download keeps the graph already shown.
+  // What the large graph of `id` (a symbol, or a pair like "PLN/EUR") needs for `range`
+  // ("1D", "1M" or "1Y"), downloaded unless it is fresh.
+  function fetchDetail(id, range) {
+    var pair = id.split("/")
+    if (range === "1Y") {
+      if (!isFresh("year:" + id, MarketData.RATE_TTL_MS)) requestYear(id, 0)
+    } else if (range === "1D") {
+      var ids = pair.length === 2 ? pair.filter(function (code) { return code !== "PLN" }) : [id]
+      ids.forEach(function (one) {
+        if (!isFresh("day:" + one, MarketData.PRICE_TTL_MS)) requestDay(one, 0)
+      })
+    } else if (pair.length === 2) {
+      var url = MarketData.currencyHistoryUrl()
+      if (!isFresh("history", MarketData.RATE_TTL_MS) && !isBlocked(url)) fetcher.request("history", url)
+    }
+  }
+
+  function requestYear(id, index) {
+    var urls = MarketData.yearUrls(id)
+    for (var i = index; i < urls.length; i++) {
+      if (isBlocked(urls[i])) continue
+      fetcher.request("year:" + id, urls[i])
+      return
+    }
+  }
+
+  // Asks the first source from `index` on that is not paused.
+  function requestDay(id, index) {
+    var urls = MarketData.intradayUrls(id)
+    for (var i = index; i < urls.length; i++) {
+      if (isBlocked(urls[i])) continue
+      fetcher.request("day:" + id, urls[i])
+      return
+    }
+  }
+
+  // A failed download tries the next source, and otherwise keeps the graph already shown.
   function finishGraphRequest(key, raw, errorText, url) {
     noteRateLimit(url, errorText)
     if (key === "history") {
@@ -202,9 +238,27 @@ BarWidget {
       markFetched(key)
       return
     }
+    if (key.indexOf("year:") === 0) {
+      var yearId = key.slice("year:".length)
+      var yearUrls = MarketData.yearUrls(yearId)
+      var year = MarketData.parseYearResponse(raw, yearId, url)
+      if (!year) {
+        if (yearUrls.indexOf(url) !== -1) requestYear(yearId, yearUrls.indexOf(url) + 1)
+        return
+      }
+      var years = Object.assign({}, yearSeries)
+      years[yearId] = year
+      yearSeries = years
+      markFetched(key)
+      return
+    }
     var id = key.slice("day:".length)
-    var series = MarketData.parseIntradayResponse(raw, id)
-    if (!series) return
+    var urls = MarketData.intradayUrls(id)
+    var series = urls.indexOf(url) !== -1 ? MarketData.parseDayResponse(raw, id, url) : null
+    if (!series) {
+      if (urls.indexOf(url) !== -1) requestDay(id, urls.indexOf(url) + 1)
+      return
+    }
     var next = Object.assign({}, intradaySeries)
     next[id] = series
     intradaySeries = next
@@ -340,11 +394,7 @@ BarWidget {
       return
     }
     noteRateLimit(activeStockUrl, errorText)
-    var quote = activeStockProvider === "nasdaq"
-      ? MarketData.parseNasdaqResponse(raw, activeStockSymbol)
-      : activeStockProvider === "stooq"
-        ? MarketData.parseStooqResponse(raw, activeStockSymbol)
-        : MarketData.parseYahooResponse(raw, activeStockSymbol)
+    var quote = MarketData.parseStockResponse(activeStockProvider, raw, activeStockSymbol)
     if (quote) {
       markFetched("quote:" + activeStockSymbol)
       pendingStockQuotes = pendingStockQuotes.concat([quote])
@@ -378,7 +428,7 @@ BarWidget {
   function ageLabel(date) {
     var age = MarketData.ageInCalendarDays(date, new Date())
     if (age < 0) return strings.t("data.dateUnavailable")
-    return strings.t("data.asOf").arg(date).arg(age === 0
+    return strings.t("data.asOf").arg(MarketData.displayDate(date)).arg(age === 0
       ? strings.t("data.today")
       : age === 1 ? strings.t("data.oneDayAgo") : strings.t("data.daysAgo").arg(age))
   }
@@ -431,7 +481,7 @@ BarWidget {
     bar: root.bar
     owner: root
     open: root.popupOpen
-    contentWidth: popup.fittedContentWidth(Style.space(380))
+    contentWidth: popup.fittedContentWidth(Style.space(content.detailId !== "" ? 600 : 380))
     contentHeight: popup.fittedContentHeight(content.implicitHeight)
 
     MarketPanel {

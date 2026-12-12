@@ -13,6 +13,8 @@ Column {
   readonly property color foreground: market.contentForeground
   readonly property color muted: Qt.darker(foreground, 1.35)
   property bool editingList: false
+  // The symbol or pair ("PLN/EUR") shown as a large graph, or "" for the lists.
+  property string detailId: ""
   // Tabs: 0 Market, 1 Currencies, 2 Commodities. Market and Commodities share one view.
   readonly property bool showsCurrencies: market.selectedTab === 1
   readonly property string group: market.selectedTab === 2 ? "commodity" : "market"
@@ -28,6 +30,13 @@ Column {
       return time === null ? strings.t("graph.previousClose")
         : new Date(time * 1000).toLocaleString(locale, "d MMM HH:mm")
     })
+  }
+
+  function openDetail(id) {
+    detailView.range = market.intraday ? "1D" : "1M"
+    detailId = id
+    detailView.load()
+    scroller.contentY = 0
   }
 
   function changeLabel(points) {
@@ -53,6 +62,7 @@ Column {
   // Opening the popup or switching tabs always shows the data, not the edit list.
   function showData() {
     editingList = false
+    detailId = ""
     scroller.contentY = 0
   }
 
@@ -138,11 +148,22 @@ Column {
       // Room for the hover box above the first graph, which would otherwise be clipped.
       topPadding: Style.space(10)
 
+      DetailView {
+        id: detailView
+        width: parent.width
+        visible: panel.detailId !== ""
+        itemId: panel.detailId
+        market: panel.market
+        strings: panel.strings
+        foreground: panel.foreground
+        onClosed: panel.detailId = ""
+      }
+
       // Market and Commodities tabs
       Column {
         width: parent.width
         spacing: Style.space(7)
-        visible: !panel.showsCurrencies
+        visible: !panel.showsCurrencies && panel.detailId === ""
 
         ReorderColumn {
           id: stockList
@@ -166,18 +187,19 @@ Column {
                 : hasPrice ? quote.history || [] : []
               readonly property var labels: panel.market.intraday
                 ? panel.timeLabels(day ? day.times : [])
-                : hasPrice ? quote.historyDates || [] : []
+                : hasPrice ? MarketData.displayDates(quote.historyDates) : []
 
               width: stockList.width
               list: stockList
               position: index
+              onClicked: panel.openDetail(stockRow.modelData)
 
               QuoteRow {
                 width: parent.width
                 foreground: panel.foreground
                 title: MarketData.stockLabel(stockRow.modelData)
                 subtitle: stockRow.hasPrice
-                  ? stockRow.quote.date +
+                  ? MarketData.displayDate(stockRow.quote.date) +
                     (stockRow.quote.lastKnown ? " · " + panel.strings.t("data.lastKnown") : "") +
                     " · " + stockRow.quote.source
                   : panel.market.stockLoading ? panel.strings.t("data.loading") : panel.strings.t("data.unavailable")
@@ -236,7 +258,7 @@ Column {
       Column {
         width: parent.width
         spacing: Style.space(7)
-        visible: panel.showsCurrencies
+        visible: panel.showsCurrencies && panel.detailId === ""
 
         Label {
           text: panel.strings.t("currency.main")
@@ -308,11 +330,12 @@ Column {
               readonly property var month: MarketData.crossHistory(panel.market.currencyHistory, base, modelData)
               readonly property var points: panel.market.intraday ? (day ? day.points : []) : month.points
               readonly property var labels: panel.market.intraday
-                ? panel.timeLabels(day ? day.times : []) : month.dates
+                ? panel.timeLabels(day ? day.times : []) : MarketData.displayDates(month.dates)
 
               width: currencyList.width
               list: currencyList
               position: index
+              onClicked: panel.openDetail(currencyRow.base + "/" + currencyRow.modelData)
 
               QuoteRow {
                 width: parent.width
@@ -348,7 +371,7 @@ Column {
           visible: panel.market.currencyQuotes.length > 0
           text: panel.market.currencyQuotes.length > 0
             ? panel.strings.t("data.rateAsOf")
-                .arg(panel.market.currencyQuotes[0].date).arg(panel.market.currencyQuotes[0].source)
+                .arg(MarketData.displayDate(panel.market.currencyQuotes[0].date)).arg(panel.market.currencyQuotes[0].source)
             : ""
           color: panel.muted
           wrapMode: Text.Wrap
@@ -400,7 +423,7 @@ Column {
     // Only the stock list can be edited.
     LinkLabel {
       anchors.right: parent.right
-      visible: !panel.showsCurrencies
+      visible: !panel.showsCurrencies && panel.detailId === ""
       text: panel.editingList ? panel.strings.t("picker.done") : "󰒓 " + panel.strings.t("picker.edit")
       color: Commons.Color.accent
       onClicked: {

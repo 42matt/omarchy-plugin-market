@@ -25,9 +25,17 @@ var STOCK_CATALOG = [
   { type: "index", symbol: "^STOXX50E", label: "Stoxx 50", name: "Eurozone", providers: ["yahoo"] },
   { type: "index", symbol: "^FCHI", label: "CAC 40", name: "France", providers: ["yahoo"] },
   { type: "index", symbol: "^N225", label: "Nikkei 225", name: "Japan", providers: ["yahoo"] },
+  { type: "index", symbol: "^990100-USD-STRD", label: "MSCI World", name: "Global", providers: ["yahoo"] },
 
-  // Listed in Amsterdam, which only Yahoo covers.
-  { type: "etf", symbol: "SWRD.AS", name: "SPDR MSCI World", currency: "EUR", providers: ["yahoo"] },
+  // European (UCITS) ETFs, looked up on justETF by ISIN. justETF merges every venue the
+  // fund trades on, so its day runs about 07:30-23:00 instead of one exchange's hours.
+  // Yahoo, under the symbol, is the fallback.
+  { type: "etf", symbol: "SWRD.AS", label: "SWRD", name: "SPDR MSCI World", currency: "EUR", isin: "IE00BFY0GT14", providers: ["justetf", "yahoo"] },
+  { type: "etf", symbol: "VWCE.DE", label: "VWCE", name: "Vanguard FTSE All-World", currency: "EUR", isin: "IE00BK5BQT80", providers: ["justetf", "yahoo"] },
+  { type: "etf", symbol: "EUNL.DE", label: "EUNL", name: "iShares Core MSCI World", currency: "EUR", isin: "IE00B4L5Y983", providers: ["justetf", "yahoo"] },
+  { type: "etf", symbol: "SPYI.DE", label: "SPYI", name: "SPDR MSCI ACWI IMI", currency: "EUR", isin: "IE00B3YLTY66", providers: ["justetf", "yahoo"] },
+  { type: "etf", symbol: "SXR8.DE", label: "SXR8", name: "iShares Core S&P 500", currency: "EUR", isin: "IE00B5BMR087", providers: ["justetf", "yahoo"] },
+  { type: "etf", symbol: "IS3N.DE", label: "IS3N", name: "iShares Core MSCI EM IMI", currency: "EUR", isin: "IE00BKM4GZ66", providers: ["justetf", "yahoo"] },
   { type: "etf", symbol: "SPY", name: "SPDR S&P 500" },
   { type: "etf", symbol: "VOO", name: "Vanguard S&P 500" },
   { type: "etf", symbol: "VTI", name: "Vanguard Total US Market" },
@@ -70,6 +78,8 @@ var MAX_INTRADAY_POINTS = 200 // also the limit for history built from shorter b
 var STOCK_PROVIDERS = ["nasdaq", "stooq", "yahoo"]
 var CURRENCY_PROVIDERS = ["frankfurter", "exchange-rate-api"]
 var MAX_RESPONSE_CHARS = 32768
+// justETF's day graph has a point per minute: about 130 KB, 9 KB compressed.
+var MAX_LARGE_RESPONSE_CHARS = 262144
 
 function isDate(value) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false
@@ -221,6 +231,15 @@ function rateDecimals(value) {
   return value >= 0.1 ? 4 : 6
 }
 
+// "2026-12-11" as shown to the user: "11-12-2026". Anything else is returned unchanged.
+function displayDate(value) {
+  return isDate(value) ? value.split("-").reverse().join("-") : value
+}
+
+function displayDates(list) {
+  return (list || []).map(displayDate)
+}
+
 // How much a graph rose or fell from its first point to its last, in percent.
 function percentChange(points) {
   if (!points || points.length < 2) return null
@@ -250,6 +269,11 @@ function stockLabel(symbol) {
   return stock ? stock.label || stock.symbol : ""
 }
 
+function justEtfChartUrl(isin, query) {
+  return "https://www.justetf.com/api/etfs/" + isin +
+    "/performance-chart?locale=en&currency=EUR&valuesType=MARKET_VALUE&reduceData=false&includeDividends=false&" + query
+}
+
 function yahooChartUrl(symbol, query) {
   return "https://query1.finance.yahoo.com/v8/finance/chart/" + symbol.replace("^", "%5E") + "?" + query
 }
@@ -271,6 +295,8 @@ function requestUrl(provider, symbol, today) {
     return "https://stooq.com/q/d/l/?s=" + symbol.toLowerCase() + ".us&i=d&d1=" +
       startDate.replace(/-/g, "") + "&d2=" + endDate.replace(/-/g, "")
   }
+  if (provider === "justetf")
+    return justEtfChartUrl(findStock(symbol).isin, "dateFrom=" + startDate + "&dateTo=" + endDate)
   if (provider === "yahoo")
     return yahooChartUrl(symbol, "range=1mo&interval=" + (findStock(symbol).interval || "1d"))
   return ""
@@ -298,9 +324,26 @@ var RATE_TTL_MS = 60 * 60 * 1000 // exchange rates and their history, which chan
 var REFRESH_COOLDOWN_MS = 30 * 1000 // shortest gap between presses of Refresh
 var BLOCK_MS = 15 * 60 * 1000 // pause after a source says we ask too often
 
-// `time` is when the data arrived, or undefined if it never did.
+// When the weekend closure that `now` falls in began, or -1 on a trading day. Stock
+// exchanges, the futures behind commodity prices and currency trading are all shut
+// from Saturday 00:00 UTC (after Friday's late sessions) until Sunday 22:00 UTC,
+// shortly before futures and currencies reopen.
+function weekendStart(now) {
+  var date = new Date(now)
+  var day = date.getUTCDay()
+  var midnight = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate())
+  if (day === 6) return midnight
+  if (day === 0 && date.getUTCHours() < 22) return midnight - 86400000
+  return -1
+}
+
+// `time` is when the data arrived, or undefined if it never did. Over the weekend,
+// anything downloaded since the markets closed stays fresh until they reopen.
 function isFresh(time, ttl, now) {
-  return time !== undefined && now - time < ttl
+  if (time === undefined) return false
+  if (now - time < ttl) return true
+  var closed = weekendStart(now)
+  return closed !== -1 && time >= closed
 }
 
 // curl -f reports an HTTP error on stderr; 429 means "Too Many Requests".
@@ -312,14 +355,21 @@ function urlHost(url) {
   return String(url).split("/")[2] || ""
 }
 
-// Every request goes through curl with the same limits.
+function isJustEtfUrl(url) {
+  return urlHost(url) === "www.justetf.com"
+}
+
+// Every request goes through curl with the same limits. justETF's day graph is larger,
+// so it is downloaded compressed with a higher cap (curl counts the unpacked bytes).
 function curlCommand(url) {
+  var large = isJustEtfUrl(url)
   return [
-    "curl", "-fsS", "--max-time", "5", "--max-filesize", String(MAX_RESPONSE_CHARS),
+    "curl", "-fsS", "--max-time", "5",
+    "--max-filesize", String(large ? MAX_LARGE_RESPONSE_CHARS : MAX_RESPONSE_CHARS),
     "--proto", "=https", "--max-redirs", "0",
     "-H", "User-Agent: 42matt.market/0.1.0 (Omarchy shell plugin)",
-    "-H", "Accept: application/json, text/plain, */*", url
-  ]
+    "-H", "Accept: application/json, text/plain, */*"
+  ].concat(large ? ["--compressed", url] : [url])
 }
 
 function currencyHistoryUrl(today) {
@@ -336,9 +386,115 @@ function intradaySymbol(id) {
   return ""
 }
 
-function intradayUrl(id) {
+// Where to get the latest day, best first: justETF for funds that have an ISIN, then Yahoo.
+function intradayUrls(id) {
   var symbol = intradaySymbol(id)
-  return symbol ? yahooChartUrl(symbol, "range=1d&interval=15m") : ""
+  if (!symbol) return []
+  var stock = findStock(symbol)
+  var urls = stock && stock.isin ? [justEtfChartUrl(stock.isin, "period=D1")] : []
+  return urls.concat([yahooChartUrl(symbol, "range=1d&interval=15m")])
+}
+
+function intradayUrl(id) {
+  return intradayUrls(id)[0] || ""
+}
+
+var MAX_DAY_POINTS = 120 // justETF's minute points are thinned to about this many
+
+// justETF's series: [{ date: ISO time or day, value: { raw } }], oldest first.
+function justEtfRows(series, limit) {
+  if (!series || typeof series.length !== "number" || series.length > limit) return null
+  var rows = []
+  for (var i = 0; i < series.length; i++) {
+    var item = series[i]
+    var price = item && item.value && item.value.raw
+    var time = item && typeof item.date === "string" ? Date.parse(item.date) : NaN
+    if (isFinitePositive(price) && isFinite(time) && (rows.length === 0 || time > rows[rows.length - 1].time))
+      rows.push({ time: time, date: item.date, price: price })
+  }
+  return rows
+}
+
+function parseJustEtfIntraday(raw, id) {
+  var stock = findStock(intradaySymbol(id))
+  if (!stock || !stock.isin || typeof raw !== "string" || raw.length === 0 ||
+      raw.length > MAX_LARGE_RESPONSE_CHARS) return null
+  var data
+  try { data = JSON.parse(raw) } catch (error) { return null }
+  var rows = justEtfRows(data && data.series, 2000)
+  if (!rows || rows.length < 2) return null
+  var step = Math.ceil(rows.length / MAX_DAY_POINTS)
+  var points = []
+  var times = []
+  for (var i = 0; i < rows.length; i++) {
+    if (i % step !== 0 && i !== rows.length - 1) continue
+    points.push(rows[i].price)
+    times.push(Math.round(rows[i].time / 1000))
+  }
+  // Starts at the previous day's last price, like Yahoo's previous close.
+  var previous = justEtfRows(data.prevDaySeries, 2000)
+  if (previous && previous.length > 0) {
+    points.unshift(previous[previous.length - 1].price)
+    times.unshift(null)
+  }
+  return { points: points, times: times }
+}
+
+// A year of prices for the large graph. `id` is a symbol or a pair like "PLN/EUR".
+// Yahoo's daily year is too close to the size limit, so it gives weekly points.
+function yearUrls(id, today) {
+  var endDate = isDate(today) ? today : new Date().toISOString().slice(0, 10)
+  var start = new Date(endDate + "T00:00:00Z")
+  start.setUTCFullYear(start.getUTCFullYear() - 1)
+  var weekly = "range=1y&interval=1wk"
+  var pair = String(id).split("/")
+  if (pair.length === 2) {
+    if (CURRENCY_CODES.indexOf(pair[0]) === -1 || CURRENCY_CODES.indexOf(pair[1]) === -1 || pair[0] === pair[1])
+      return []
+    return [yahooChartUrl(pair[0] + pair[1] + "=X", weekly)]
+  }
+  var stock = findStock(id)
+  if (!stock) return []
+  var urls = stock.isin
+    ? [justEtfChartUrl(stock.isin, "dateFrom=" + start.toISOString().slice(0, 10) + "&dateTo=" + endDate)] : []
+  return urls.concat([yahooChartUrl(id, weekly)])
+}
+
+// Returns { points, dates }, oldest first, or null.
+function parseYearResponse(raw, id, url) {
+  if (yearUrls(id).indexOf(url) === -1 || typeof raw !== "string" || raw.length === 0 ||
+      raw.length > MAX_RESPONSE_CHARS) return null
+  var data
+  try { data = JSON.parse(raw) } catch (error) { return null }
+  var rows = []
+  if (isJustEtfUrl(url)) {
+    rows = (justEtfRows(data && data.series, 400) || []).filter(function (row) {
+      var day = new Date(row.time).getUTCDay()
+      return isDate(row.date) && day !== 0 && day !== 6
+    })
+  } else {
+    var result = data && data.chart && data.chart.result && data.chart.result[0]
+    var symbol = String(id).indexOf("/") !== -1 ? id.replace("/", "") + "=X" : id
+    if (!result || !result.meta || result.meta.symbol !== symbol) return null
+    var timestamps = result.timestamp
+    var quotes = result.indicators && result.indicators.quote && result.indicators.quote[0]
+    var closes = quotes && quotes.close
+    if (!timestamps || !closes || timestamps.length > MAX_INTRADAY_POINTS) return null
+    for (var i = 0; i < timestamps.length; i++) {
+      if (!isFinitePositive(timestamps[i]) || !isFinitePositive(closes[i])) continue
+      var date = new Date(timestamps[i] * 1000).toISOString().slice(0, 10)
+      if (rows.length === 0 || date > rows[rows.length - 1].date) rows.push({ date: date, price: closes[i] })
+    }
+  }
+  if (rows.length < 2) return null
+  return {
+    points: rows.map(function (row) { return row.price }),
+    dates: rows.map(function (row) { return row.date.slice(0, 10) })
+  }
+}
+
+function parseDayResponse(raw, id, url) {
+  return isJustEtfUrl(url) ? parseJustEtfIntraday(raw, id) : parseIntradayResponse(raw, id)
 }
 
 // Returns { CODE: [oldest, ..., newest] } for every currency, plus the matching `dates`, or null.
@@ -486,6 +642,30 @@ function parseNasdaqDate(value) {
   return isDate(iso) ? iso : ""
 }
 
+// justETF also lists weekends, repeating Friday's price; those days are left out.
+function parseJustEtfResponse(raw, symbol) {
+  var stock = findStock(symbol)
+  if (!stock || !stock.isin || typeof raw !== "string" || raw.length === 0 ||
+      raw.length > MAX_RESPONSE_CHARS) return null
+  var data
+  try { data = JSON.parse(raw) } catch (error) { return null }
+  var rows = justEtfRows(data && data.series, MAX_HISTORY_ROWS)
+  if (!rows) return null
+  rows = rows.filter(function (row) {
+    var day = new Date(row.date + "T00:00:00Z").getUTCDay()
+    return isDate(row.date) && day !== 0 && day !== 6
+  })
+  return buildQuote(symbol, rows.reverse(), "justETF")
+}
+
+function parseStockResponse(provider, raw, symbol) {
+  if (provider === "nasdaq") return parseNasdaqResponse(raw, symbol)
+  if (provider === "stooq") return parseStooqResponse(raw, symbol)
+  if (provider === "justetf") return parseJustEtfResponse(raw, symbol)
+  if (provider === "yahoo") return parseYahooResponse(raw, symbol)
+  return null
+}
+
 function parseYahooResponse(raw, symbol) {
   if (STOCK_SYMBOLS.indexOf(symbol) === -1 || typeof raw !== "string" ||
       raw.length === 0 || raw.length > MAX_RESPONSE_CHARS) return null
@@ -552,10 +732,22 @@ if (typeof module !== "undefined" && module.exports) {
     REFRESH_COOLDOWN_MS: REFRESH_COOLDOWN_MS,
     BLOCK_MS: BLOCK_MS,
     isFresh: isFresh,
+    displayDate: displayDate,
+    displayDates: displayDates,
+    weekendStart: weekendStart,
     isRateLimited: isRateLimited,
     urlHost: urlHost,
     currencyHistoryUrl: currencyHistoryUrl,
     intradayUrl: intradayUrl,
+    intradayUrls: intradayUrls,
+    parseJustEtfIntraday: parseJustEtfIntraday,
+    parseJustEtfResponse: parseJustEtfResponse,
+    parseStockResponse: parseStockResponse,
+    parseDayResponse: parseDayResponse,
+    yearUrls: yearUrls,
+    parseYearResponse: parseYearResponse,
+    isJustEtfUrl: isJustEtfUrl,
+    MAX_LARGE_RESPONSE_CHARS: MAX_LARGE_RESPONSE_CHARS,
     parseCurrencyHistory: parseCurrencyHistory,
     parseIntradayResponse: parseIntradayResponse,
     STOCK_SYMBOLS: STOCK_SYMBOLS,
