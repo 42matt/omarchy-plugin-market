@@ -17,6 +17,7 @@ Column {
   property string detailId: ""
   // Tabs: 0 Market, 1 Currencies, 2 Commodities. Market and Commodities share one view.
   readonly property bool showsCurrencies: market.selectedTab === 1
+  readonly property bool showsClocks: market.selectedTab === 3
   readonly property string group: market.selectedTab === 2 ? "commodity" : "market"
   readonly property var symbols: market.listFor(group)
   // Space available on screen; the list scrolls when it does not fit.
@@ -51,7 +52,9 @@ Column {
   // How old the oldest data on this tab is, or that downloads are paused.
   function statusText() {
     if (market.blockedMinutes > 0) return strings.t("status.blocked").arg(market.blockedMinutes)
-    var keys = showsCurrencies ? ["rates"] : symbols.map(function (symbol) { return "quote:" + symbol })
+    var keys = showsCurrencies ? ["rates"]
+      : showsClocks ? MarketData.EXCHANGES.map(function (exchange) { return "day:" + exchange.symbol })
+      : symbols.map(function (symbol) { return "quote:" + symbol })
     var times = keys.map(function (key) { return market.fetchedAt[key] })
       .filter(function (time) { return time !== undefined })
     if (times.length === 0) return ""
@@ -84,17 +87,23 @@ Column {
       spacing: Style.space(14)
 
       Repeater {
-        model: [panel.strings.t("tabs.stocks"), panel.strings.t("tabs.currencies"),
-                panel.strings.t("tabs.commodities")]
+        // In display order; `tab` is the number the rest of the widget uses.
+        // Clocks comes first and is just an icon.
+        model: [
+          { tab: 3, text: "󰥔" },
+          { tab: 0, text: panel.strings.t("tabs.stocks") },
+          { tab: 1, text: panel.strings.t("tabs.currencies") },
+          { tab: 2, text: panel.strings.t("tabs.commodities") }
+        ]
         delegate: LinkLabel {
-          required property int index
-          required property string modelData
-          text: modelData
-          color: panel.market.selectedTab === index ? Commons.Color.accent : panel.muted
-          font.bold: panel.market.selectedTab === index
+          required property var modelData
+          readonly property bool current: panel.market.selectedTab === modelData.tab
+          text: modelData.text
+          color: current ? Commons.Color.accent : panel.muted
+          font.bold: current
           // The open tab is not a link to itself.
-          active: panel.market.selectedTab !== index
-          onClicked: panel.market.selectedTab = index
+          active: !current
+          onClicked: panel.market.selectedTab = modelData.tab
         }
       }
     }
@@ -103,6 +112,7 @@ Column {
     Row {
       id: daily
       anchors.right: parent.right
+      visible: !panel.showsClocks
       anchors.verticalCenter: parent.verticalCenter
       spacing: Style.space(4)
 
@@ -163,7 +173,7 @@ Column {
       Column {
         width: parent.width
         spacing: Style.space(7)
-        visible: !panel.showsCurrencies && panel.detailId === ""
+        visible: !panel.showsCurrencies && !panel.showsClocks && panel.detailId === ""
 
         ReorderColumn {
           id: stockList
@@ -252,6 +262,14 @@ Column {
           width: parent.width
           font.pixelSize: Style.font.caption
         }
+      }
+
+      ClockView {
+        width: parent.width
+        visible: panel.showsClocks
+        market: panel.market
+        strings: panel.strings
+        foreground: panel.foreground
       }
 
       // Currency tab
@@ -423,7 +441,7 @@ Column {
     // Only the stock list can be edited.
     LinkLabel {
       anchors.right: parent.right
-      visible: !panel.showsCurrencies && panel.detailId === ""
+      visible: !panel.showsCurrencies && !panel.showsClocks && panel.detailId === ""
       text: panel.editingList ? panel.strings.t("picker.done") : "󰒓 " + panel.strings.t("picker.edit")
       color: Commons.Color.accent
       onClicked: {

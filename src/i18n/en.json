@@ -46,5 +46,13 @@
   "detail.start": "Start %1",
   "detail.high": "High %1",
   "detail.low": "Low %1",
-  "detail.yearNote": "1Y uses weekly prices from Yahoo Finance, or daily prices from justETF for European ETFs."
+  "detail.yearNote": "1Y uses weekly prices from Yahoo Finance, or daily prices from justETF for European ETFs.",
+  "clock.open": "Open · closes in %1",
+  "clock.opensToday": "Opens %1 · in %2",
+  "clock.closedToday": "Closed · was open %1–%2",
+  "clock.weekend": "Weekend · opens %1",
+  "clock.holiday": "No session today",
+  "clock.hoursMinutes": "%1h %2m",
+  "clock.minutes": "%1m",
+  "clock.note": "Bars show today in your time zone; the line is now. Hours come from Yahoo Finance, so they include early closes. A weekday with no session is shown as a holiday."
 }

@@ -546,7 +546,67 @@ function parseIntradayResponse(raw, id) {
     points.unshift(previousClose)
     times.unshift(null)
   }
-  return { points: points, times: times }
+  return { points: points, times: times, session: parseSession(result.meta) }
+}
+
+// The exchange's latest regular session from Yahoo's chart data: { start, end } in
+// Unix seconds and `offset`, the exchange's current UTC offset in seconds (summer time
+// included). On weekends and holidays it is still the last day that traded. Null if absent.
+function parseSession(meta) {
+  var period = meta && meta.currentTradingPeriod && meta.currentTradingPeriod.regular
+  var offset = meta && meta.gmtoffset
+  if (!period || !isFinitePositive(period.start) || !isFinitePositive(period.end) ||
+      typeof offset !== "number" || !isFinite(offset) || Math.abs(offset) > 14 * 3600) return null
+  var length = period.end - period.start
+  if (length <= 0 || length > 86400) return null
+  return { start: period.start, end: period.end, offset: offset }
+}
+
+// The exchanges on the Clocks tab, in the order they open. Each is read from an index
+// that trades there.
+var EXCHANGES = [
+  { id: "tokyo", name: "Tokyo", venue: "JPX", symbol: "^N225" },
+  { id: "london", name: "London", venue: "LSE", symbol: "^FTSE" },
+  { id: "frankfurt", name: "Frankfurt", venue: "Xetra", symbol: "^GDAXI" },
+  { id: "paris", name: "Paris", venue: "Euronext", symbol: "^FCHI" },
+  { id: "warsaw", name: "Warsaw", venue: "GPW", symbol: "WIG20.WA" },
+  { id: "newyork", name: "New York", venue: "NYSE · Nasdaq", symbol: "^GSPC" }
+]
+
+var DAY_MS = 86400000
+
+// The next weekday after the exchange-local day number `day` (days since 1970).
+function nextWeekday(day) {
+  do { day++ } while (new Date(day * DAY_MS).getUTCDay() % 6 === 0)
+  return day
+}
+
+// Where an exchange stands at `now` (ms), from its latest `session` and when that was
+// downloaded (`checkedAt`, ms). Returns { state, start, end } with times in ms:
+//   "open", "before" (opens later today), "after" (closed for today),
+//   "weekend" or "holiday" (start/end: the next expected session, if known),
+//   "unknown" (no data, or too old to tell a holiday from a late update).
+// A weekday whose session Yahoo still gives as an earlier day, checked after the
+// usual opening time, has no session today: a holiday.
+function exchangeStatus(session, now, checkedAt) {
+  if (!session) return { state: "unknown", start: 0, end: 0 }
+  var offset = session.offset * 1000
+  var start = session.start * 1000
+  var length = session.end * 1000 - start
+  var today = Math.floor((now + offset) / DAY_MS)
+  var sessionDay = Math.floor((start + offset) / DAY_MS)
+  var timeOfDay = start + offset - sessionDay * DAY_MS
+  if (sessionDay === today) {
+    var end = start + length
+    return { state: now < start ? "before" : now < end ? "open" : "after", start: start, end: end }
+  }
+  var expected = today * DAY_MS + timeOfDay - offset
+  var next = nextWeekday(today) * DAY_MS + timeOfDay - offset
+  if (new Date(today * DAY_MS).getUTCDay() % 6 === 0)
+    return { state: "weekend", start: next, end: next + length }
+  if (now < expected) return { state: "before", start: expected, end: expected + length }
+  if (checkedAt === undefined || checkedAt < expected) return { state: "unknown", start: 0, end: 0 }
+  return { state: "holiday", start: next, end: next + length }
 }
 
 function parseCurrencyResponse(raw, provider) {
@@ -732,6 +792,9 @@ if (typeof module !== "undefined" && module.exports) {
     REFRESH_COOLDOWN_MS: REFRESH_COOLDOWN_MS,
     BLOCK_MS: BLOCK_MS,
     isFresh: isFresh,
+    EXCHANGES: EXCHANGES,
+    parseSession: parseSession,
+    exchangeStatus: exchangeStatus,
     displayDate: displayDate,
     displayDates: displayDates,
     weekendStart: weekendStart,

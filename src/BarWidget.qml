@@ -13,6 +13,7 @@ BarWidget {
   readonly property var translations: strings
 
   property bool popupOpen: false
+  // 0 Market, 1 Currencies, 2 Commodities, 3 Clocks.
   property int selectedTab: 0
   property var currencyQuotes: []
   property var stockQuotes: []
@@ -77,6 +78,8 @@ BarWidget {
   // Sorted, so that reordering the list does not download everything again.
   readonly property string watchlistKey: allSymbols.slice().sort().join(",")
 
+  onSelectedTabChanged: if (popupOpen && selectedTab === 3) fetchClocks()
+
   onWatchlistKeyChanged: {
     if (!popupOpen) return
     startStockRefresh()
@@ -84,7 +87,8 @@ BarWidget {
   }
 
   Timer {
-    interval: 5000
+    // Every second on the Clocks tab, so its clock and now line stay live.
+    interval: root.selectedTab === 3 ? 1000 : 5000
     running: root.popupOpen
     repeat: true
     onTriggered: root.now = Date.now()
@@ -103,6 +107,19 @@ BarWidget {
     fetchCurrencies(force)
     startStockRefresh(force)
     fetchGraphs(force)
+    if (selectedTab === 3) fetchClocks(force)
+  }
+
+  // Each exchange's session comes with its index's latest day.
+  function fetchClocks(force) {
+    MarketData.EXCHANGES.forEach(function (exchange) {
+      if (force || !isFresh("day:" + exchange.symbol, MarketData.PRICE_TTL_MS)) requestDay(exchange.symbol, 0)
+    })
+  }
+
+  function exchangeStatus(exchange) {
+    var day = intradaySeries[exchange.symbol]
+    return MarketData.exchangeStatus(day ? day.session : null, now, fetchedAt["day:" + exchange.symbol])
   }
 
   // The Refresh button.
